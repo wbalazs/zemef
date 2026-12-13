@@ -2,6 +2,7 @@
 Ügyfél szerkesztése' ])
 
 @section('content')
+    @php($canEditCustomerCardHistory = auth()->user()->can('editCardHistory', $customer))
     <div class="content">
         <div class="col-md-12">
             <div class="card ">
@@ -23,6 +24,11 @@
                         <li class="nav-item">
                             <a class="nav-link" id="customer_markings-tab" data-toggle="pill" href="#customer_markings" role="tab" aria-controls="customer_markings" aria-selected="false">Szállítói jelzések</a>
                         </li>
+                        @if($customer->name)
+                            <li class="nav-item">
+                                <a class="nav-link" id="customer_cards-tab" data-toggle="pill" href="#customer_cards" role="tab" aria-controls="customer_cards" aria-selected="false">Kártyatörténet</a>
+                            </li>
+                        @endif
                     </ul>
 
                     <div class="row align-items-center">
@@ -36,6 +42,10 @@
                     </div>
                 </div>
                 <div class="card-body ">
+                    @if($customer->name && $canEditCustomerCardHistory)
+                        <form id="attach-customer-card-form" method="post" action="{{ route('customercard.customer-cards.attach', $customer) }}">@csrf</form>
+                        <form id="grant-customer-points-form" method="post" action="{{ route('customercard.customer-points.store', $customer) }}">@csrf</form>
+                    @endif
                     <form id="customer_form" method="post" action="{{ route('customer.update', $customer->customer_id) }}" enctype="multipart/form-data">
                         @csrf
                         @method('patch')
@@ -47,6 +57,8 @@
                                     <div class="col-lg-6">
                                         <div class="card-body ">
                                             <h6 class="heading-small text-muted mb-4">Ügyfél alap adatai</h6>
+                                            <p>Kártyaszám: <strong>{{ $customer->loyalty_card_number }}</strong></p>
+                                            <p><a href="{{ route('customer.gdpr', $customer->customer_id) }}" target="_blank" class="btn btn-sm btn-info"><i class="fa fa-file-pdf-o"></i> Belépési nyilatkozat (PDF)</a></p>
                                             <div class="row">
                                                 <div class="col-lg-8">
                                                     <fieldset>
@@ -175,10 +187,20 @@
                                                 <div class="col-lg-4">
                                                     <fieldset>
                                                         <div class="form-group">
-                                                            <label class="form-control-label{{ $errors->has('card_number') ? ' has-danger' : '' }}">
+                                                            <label class="form-control-label{{ $errors->has('loyalty_card_number') ? ' has-danger' : '' }}">
                                                                 Kártyaszám</label>
-                                                            <input type="text" class="form-control{{ $errors->has('card_number') ? ' is-invalid' : '' }}" name="card_number" maxlength="100" value="{{ old('card_number', $customer->card_number) }}" placeholder="">
-                                                            @include('alerts.feedback', ['field' => 'card_number'])
+                                                            <input type="text" class="form-control{{ $errors->has('loyalty_card_number') ? ' is-invalid' : '' }}" name="loyalty_card_number" maxlength="13" value="{{ old('loyalty_card_number', $customer->loyalty_card_number) }}" placeholder="Üresen hagyva automatikusan generálódik" @readonly(!$canEditCustomerCardHistory)>
+                                                            @include('alerts.feedback', ['field' => 'loyalty_card_number'])
+                                                        </div>
+                                                    </fieldset>
+                                                </div>
+                                                <div class="col-lg-4">
+                                                    <fieldset>
+                                                        <div class="form-group">
+                                                            <label class="form-control-label{{ $errors->has('card_password') ? ' has-danger' : '' }}">
+                                                                Ügyfélkártya jelszó</label>
+                                                            <input type="password" class="form-control{{ $errors->has('card_password') ? ' is-invalid' : '' }}" name="card_password" minlength="4" maxlength="50" autocomplete="new-password" placeholder="{{ $customer->card_password ? 'Új jelszó megadása (üresen hagyva marad)' : 'Alapértelmezett: a kártyaszám' }}" @disabled(!$canEditCustomerCardHistory)>
+                                                            @include('alerts.feedback', ['field' => 'card_password'])
                                                         </div>
                                                     </fieldset>
                                                 </div>
@@ -825,8 +847,99 @@
                                 </fieldset>
                             </div>
 
+                            @if($customer->name)
+                            <div class="tab-pane fade" id="customer_cards" role="tabpanel" aria-labelledby="customer_cards-tab">
+                                <fieldset>
+                                    <h5>Ügyfélkártyák</h5>
+                                    @if($canEditCustomerCardHistory)
+                                    <div class="row align-items-end">
+                                        <div class="col-md-8 form-group">
+                                            <label for="attach-card-id">Kártya hozzárendelése</label>
+                                            <select id="attach-card-id" class="form-control" name="card_id" form="attach-customer-card-form" required>
+                                                <option value="">Válasszon kártyatípust...</option>
+                                                @foreach($availableCustomerCards as $card)
+                                                    <option value="{{ $card->id }}">{{ $card->name }} ({{ $card->code }})</option>
+                                                @endforeach
+                                            </select>
+                                        </div>
+                                        <div class="col-md-4 form-group"><button class="btn btn-primary" type="submit" form="attach-customer-card-form"><i class="fa fa-plus"></i> Hozzárendelés</button></div>
+                                    </div>
+                                    @endif
+                                    <div class="table-responsive">
+                                        <table class="table table-striped table-bordered">
+                                            <thead><tr><th>Kártya</th><th>Kártyatípus kódja</th><th>Ügyfél kártyaszáma</th><th>Pont-egyenleg</th><th>Lejáró pont</th>@if($canEditCustomerCardHistory)<th>Művelet</th>@endif</tr></thead>
+                                            <tbody>
+                                            @forelse($customer->customerCards as $card)
+                                                <tr>
+                                                    <td>
+                                                        @if(App\Models\CustomerCard\CustomerCard::allows(auth()->user(), 'index'))
+                                                            <a href="{{ route('customercard.show', $card) }}">{{ $card->name }}</a>
+                                                        @else
+                                                            {{ $card->name }}
+                                                        @endif
+                                                    </td>
+                                                    <td>{{ $card->code }}</td>
+                                                    <td>{{ $customer->loyalty_card_number }}</td>
+                                                    <td>{{ number_format($card->points_balance, 2, ',', ' ') }}</td>
+                                                    <td>@foreach($card->pointTransactions as $lot) @php($remaining = max(0, (float) $lot->points - (float) $lot->usages->whereIn('type', ['redeemed', 'expired'])->sum('points'))) @if($remaining > 0) {{ number_format($remaining, 2, ',', ' ') }} pont: {{ $lot->expires_at?->format('Y.m.d') ?? '-' }}<br> @endif @endforeach</td>
+                                                    @if($canEditCustomerCardHistory)
+                                                        <td><button type="submit" form="detach-customer-card-{{ $card->id }}" class="btn btn-link btn-danger" title="Kártya-hozzárendelés törlése" aria-label="Kártya-hozzárendelés törlése" onclick="return confirm('Eltávolítja ezt a kártyát az ügyféltől?')"><i class="fa fa-unlink"></i></button></td>
+                                                    @endif
+                                                </tr>
+                                            @empty
+                                                <tr><td colspan="{{ $canEditCustomerCardHistory ? 6 : 5 }}">Ehhez az ügyfélhez nincs kártya rendelve.</td></tr>
+                                            @endforelse
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    <h5 class="mt-4">Pontmozgások</h5>
+                                    @if($canEditCustomerCardHistory && $customer->customerCards->isNotEmpty())
+                                        <div class="row align-items-end">
+                                            <div class="col-md-3 form-group">
+                                                <label for="gift-points-card">Kártyatípus</label>
+                                                <select id="gift-points-card" class="form-control" name="card_id" form="grant-customer-points-form" required>
+                                                    @foreach($customer->customerCards as $card)
+                                                        <option value="{{ $card->id }}">{{ $card->name }}</option>
+                                                    @endforeach
+                                                </select>
+                                            </div>
+                                            <div class="col-md-2 form-group">
+                                                <label for="gift-points-amount">Ajándékpont</label>
+                                                <input id="gift-points-amount" class="form-control" name="points" type="number" min="0.01" max="1000000" step="0.01" value="{{ old('points') }}" form="grant-customer-points-form" required>
+                                            </div>
+                                            <div class="col-md-5 form-group">
+                                                <label for="gift-points-note">Megjegyzés</label>
+                                                <input id="gift-points-note" class="form-control" name="note" maxlength="255" value="{{ old('note', 'Ajándékpont') }}" form="grant-customer-points-form">
+                                            </div>
+                                            <div class="col-md-2 form-group">
+                                                <button class="btn btn-success" type="submit" form="grant-customer-points-form"><i class="fa fa-plus"></i> Pont jóváírása</button>
+                                            </div>
+                                        </div>
+                                    @endif
+                                    <div class="table-responsive">
+                                        <table class="table table-sm table-striped table-bordered">
+                                            <thead><tr><th>Dátum</th><th>Kártya</th><th>Mozgás</th><th>Pont</th><th>Megjegyzés</th><th>Lejárat</th><th>Vásárlás</th></tr></thead>
+                                            <tbody>
+                                            @forelse($pointTransactions as $transaction)
+                                                <tr><td>{{ $transaction->created_at?->format('Y.m.d H:i') }}</td><td>{{ $transaction->customerCard?->name }}</td><td>{{ $transaction->type === 'earned' && $transaction->source === 'gift' ? 'Ajándék' : (['earned' => 'Kapott', 'redeemed' => 'Felhasznált', 'expired' => 'Lejárt'][$transaction->type] ?? $transaction->type) }}</td><td>{{ number_format($transaction->points, 2, ',', ' ') }}</td><td>{{ $transaction->note ?: '-' }}</td><td>{{ $transaction->expires_at?->format('Y.m.d') ?? '-' }}</td><td>{{ $transaction->temp_sale_id ?? '-' }}</td></tr>
+                                            @empty
+                                                <tr><td colspan="7">Még nincs pontmozgás.</td></tr>
+                                            @endforelse
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    {{ $pointTransactions->links('pagination::bootstrap-4') }}
+                                </fieldset>
+                            </div>
+                            @endif
+
                         </div>
                     </form>
+                    @if($customer->name && $canEditCustomerCardHistory)
+                        @foreach($customer->customerCards as $card)
+                            <form id="detach-customer-card-{{ $card->id }}" method="post" action="{{ route('customercard.customer-cards.detach', [$customer, $card]) }}">@csrf @method('delete')</form>
+                        @endforeach
+                    @endif
                 </div>
             </div>
         </div>

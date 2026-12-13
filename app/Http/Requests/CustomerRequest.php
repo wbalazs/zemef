@@ -37,6 +37,13 @@ class CustomerRequest extends FormRequest
             ],
             'card_number' => [
             ],
+            'loyalty_card_number' => [
+                'nullable', 'string', 'regex:/^\d{1,13}$/',
+                Rule::unique('customers', 'loyalty_card_number')->ignore($this->route('customer')?->customer_id, 'customer_id'),
+            ],
+            'card_password' => [
+                'nullable', 'string', 'min:4', 'max:50',
+            ],
             'mothers_name' => [
             ],
             'birth_place' => [

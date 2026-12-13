@@ -51,6 +51,10 @@ class SaleController extends Controller
         return view('sale.panel', 
             [
                 'customers' => Customer::all(),
+                'customerCards' => CustomerCard::active()
+                    ->where(fn ($q) => $q->whereNull('end_date')->orWhere('end_date', '>=', now()->toDateString()))
+                    ->orderBy('name')
+                    ->get(['id', 'name', 'code']),
                 'warehouses' => Warehouse::all(),
                 'businesses' => Business::all(),
                 'itemlist' => $itemlist['rows'],
@@ -218,7 +222,7 @@ class SaleController extends Controller
             'discount' => $discountPercent ?? 0,
             'coupon' => $data['coupon'] ?? 0,
             'giftcard' => $data['giftcard'] ?? 0,
-            'loyalty' => $data['loyalty'] ?? 0,
+            'loyalty' => $loyalty,
             'final_total_net' => $data['final_total_net'] ?? 0,
             'final_total_gross' => $data['final_total_gross'] ?? 0,
             'payment_method' => $data['payment_method'],
@@ -242,6 +246,10 @@ class SaleController extends Controller
         }
 
         $sale = \App\Models\TempSale::create($saleData);
+        app(\App\Services\CustomerCardPointLedger::class)->recordSale(
+            $sale,
+            (float) ($discountBreakdown['points_redeemed'] ?? 0)
+        );
 
         if (!empty($discountBreakdown['coupon_id'])) {
             DiscountPrice::where('id', (int) $discountBreakdown['coupon_id'])->increment('used_count');
@@ -283,8 +291,8 @@ class SaleController extends Controller
                 'description' => $itemDescription,
                 'image_path' => $p['image_path'] ?? '',
                 'quantity' => $quantity,
-                'price_net' => $priceNet * (1 - $discountPercent / 100),
-                'price_gross' => round($priceNet * 1.27 * (1 - $discountPercent / 100), 2),
+                'price_net' => max(0, $priceNet * (1 - $discountPercent / 100) - ($discountBreakdown['card_line_discounts'][$inventoryId]['net'] ?? 0)),
+                'price_gross' => max(0, round($priceNet * 1.27 * (1 - $discountPercent / 100) - ($discountBreakdown['card_line_discounts'][$inventoryId]['gross'] ?? 0), 2)),
                 'vat' => '27%',
                 'warehouse_id' => $inventory->warehouse_to ?? $inventory->storage_id ?? null,
             ]);
@@ -341,7 +349,7 @@ class SaleController extends Controller
                     $billingoItems[] = [
                         'product_name' => $inventory->name ?: optional($inventory->product)->name ?: ('Tétel #' . $inventory->inventory_id),
                         'description' => $inventory->description ?: optional($inventory->product)->short_description ?? '',
-                        'price_net' => floatval($p['price_net'] ?? $inventory->oneprice ?? 0),
+                        'price_net' => max(0, floatval($p['price_net'] ?? $inventory->oneprice ?? 0) - ($discountBreakdown['card_line_discounts'][$inventoryId]['net'] ?? 0)),
                         'vat' => '27%',
                         'quantity' => max(1, (int) ($p['quantity'] ?? 1)),
                         'unit' => 'db',
@@ -1017,7 +1025,7 @@ $bruttoPrice = round($nettoPrice * (1 + $vatRate/100)); // 40500 * 1.27 = 51435
             <td>' . number_format(-$discountGross, 0, ',', ' ') . ' Ft</td></tr>';
 
         if (!empty($discountBreakdown['product_item_discount_net'])) {
-            $rightTable .= '<tr><td>Ügyfélkártya termék kedvezmény</td><td></td>
+            $rightTable .= '<tr><td>Ügyfélkártya kedvezmény' . (!empty($discountBreakdown['customer_card_name']) ? ' (' . e($discountBreakdown['customer_card_name']) . ')' : '') . '</td><td></td>
                 <td>' . number_format(-((int) $discountBreakdown['product_item_discount_net']), 0, ',', ' ') . ' Ft</td>
                 <td>' . number_format(-((int) $discountBreakdown['product_item_discount_gross']), 0, ',', ' ') . ' Ft</td></tr>';
         }
@@ -1040,36 +1048,85 @@ $bruttoPrice = round($nettoPrice * (1 + $vatRate/100)); // 40500 * 1.27 = 51435
         ]);
     }
 
+    public function findCustomerByCard(Request $request)
+    {
+        $request->validate([
+            'card' => 'required|string|max:100',
+        ]);
+
+        $card = trim((string) $request->input('card'));
+
+        $customer = Customer::where('loyalty_card_number', $card)
+            ->orWhere('loyalty_card_code', strtoupper($card))
+            ->orWhere('card_number', $card)
+            ->first();
+
+        if (!$customer) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Nincs ügyfél ezzel a kártyaazonosítóval.',
+            ]);
+        }
+
+        return response()->json([
+            'success' => true,
+            'customer_id' => $customer->customer_id,
+            'name' => $customer->name,
+        ]);
+    }
+
     public function getCustomerCards(Request $request)
     {
         $request->validate([
-            'customer_id' => 'required|integer',
+            'customer_id' => 'required|integer|exists:customers,customer_id',
         ]);
 
         $customerId = (int) $request->input('customer_id');
         $businessId = (int) (auth()->user()->employee?->active_business_id ?? 0);
 
         $cards = CustomerCard::active()
+            ->with('discountPeriods')
             ->validForDate()
             ->validForCustomer($customerId)
             ->when($businessId > 0, function ($q) use ($businessId) {
                 $q->validForBusiness($businessId);
             })
             ->get()
-            ->map(function ($card) {
+            ->map(function ($card) use ($customerId) {
+                $period = $card->activeDiscountPeriod();
                 return [
                     'id' => $card->id,
                     'name' => $card->name,
                     'code' => $card->code,
-                    'type' => $card->type,
-                    'value' => (float) $card->value,
+                    'type' => $period?->type,
+                    'value' => $period ? (float) $period->value : null,
+                    'points_balance' => app(\App\Services\CustomerCardPointLedger::class)->customerBalance($customerId),
                     'status' => $card->status,
                 ];
+            })->values();
+
+        $validIds = $cards->pluck('id')->all();
+        $unavailable = CustomerCard::with('businesses')
+            ->validForCustomer($customerId)
+            ->whereNotIn('id', $validIds)
+            ->get()
+            ->map(function ($card) use ($businessId) {
+                if (!$card->is_active) {
+                    $reason = 'a kártya inaktív';
+                } elseif ($card->is_upcoming) {
+                    $reason = 'a kártya érvényessége ' . $card->start_date->format('Y.m.d') . '-án kezdődik';
+                } elseif (!$card->is_currently_active) {
+                    $reason = 'a kártya lejárt';
+                } else {
+                    $reason = 'nem érvényes ebben az üzletben (érvényes: ' . $card->businesses->pluck('name')->implode(', ') . ')';
+                }
+                return ['name' => $card->name, 'code' => $card->code, 'reason' => $reason];
             })->values();
 
         return response()->json([
             'success' => true,
             'cards' => $cards,
+            'unavailable' => $unavailable,
         ]);
     }
 
@@ -1125,6 +1182,7 @@ $bruttoPrice = round($nettoPrice * (1 + $vatRate/100)); // 40500 * 1.27 = 51435
 
         $discountPercent = max(0, (float) $request->input('discount', 0));
         $loyaltyNet = max(0, (int) $request->input('loyalty', 0));
+        $pointsRedeemed = $loyaltyNet;
         $couponNet = 0;
         $couponGross = 0;
         $couponLabel = null;
@@ -1132,31 +1190,47 @@ $bruttoPrice = round($nettoPrice * (1 + $vatRate/100)); // 40500 * 1.27 = 51435
         $productItemDiscountNet = 0;
         $productItemDiscountGross = 0;
         $customerCardId = (int) $request->input('customer_card_id', 0);
-        $customerCardType = $request->input('customer_card_type');
+        $cardLineDiscounts = [];
 
-        if ($customerCardId > 0 && $customerCardType === 'product_item') {
-            $card = CustomerCard::with('products')->find($customerCardId);
-            if ($card && $card->isValidFor((int) (auth()->user()->employee?->active_business_id ?? 0), (int) $request->input('customer_id', 0))) {
-                foreach ($products as $p) {
-                    $inventoryId = (int) ($p['inventory_id'] ?? 0);
-                    $quantity = max(1, (int) ($p['quantity'] ?? 1));
-                    if ($inventoryId <= 0) {
-                        continue;
-                    }
-
-                    $inventory = $inventoryMap->get($inventoryId);
-                    if (!$inventory) {
-                        continue;
-                    }
-
-                    if ($card->products->contains('inventory_id', $inventoryId)) {
-                        $net = floatval($p['price_net'] ?? $inventory->oneprice ?? 0);
-                        $gross = round($net * 1.27);
-                        $productItemDiscountNet += (int) round($net * $quantity);
-                        $productItemDiscountGross += (int) round($gross * $quantity);
-                    }
+        if ($customerCardId > 0) {
+            $card = CustomerCard::with(['products', 'customers', 'businesses', 'productTypeRules', 'productGroupRules'])->find($customerCardId);
+            $customerId = (int) $request->input('customer_id', 0);
+            if (!$card || !$customerId || !$card->isValidFor((int) (auth()->user()->employee?->active_business_id ?? 0), $customerId)) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['customer_card_id' => 'Az ügyfélkártya nem érvényes ennél az ügyfélnél.']);
+            }
+            if ($pointsRedeemed > 0) {
+                if (!in_array($request->input('receipt_type'), ['receipt', 'invoice'], true)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['loyalty' => 'Pont csak nyugtás vagy számlás vásárlásnál váltható be.']);
+                }
+                $maxPercent = array_key_exists('redeem_percent', $card->rules ?? [])
+                    ? (float) $card->rules['redeem_percent'] : 100;
+                $maxSpend = min(
+                    app(\App\Services\CustomerCardPointLedger::class)->customerBalance($customerId),
+                    floor($totalGross * max(0, min(100, $maxPercent)) / 100)
+                );
+                if ($pointsRedeemed > $maxSpend) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['loyalty' => 'A beváltás meghaladja a rendelkezésre álló vagy vásárlásonként felhasználható pontot.']);
                 }
             }
+            foreach ($products as $productData) {
+                $inventoryId = (int) ($productData['inventory_id'] ?? 0);
+                $quantity = max(1, (int) ($productData['quantity'] ?? 1));
+                $inventory = $inventoryMap->get($inventoryId);
+                if (!$inventory) {
+                    continue;
+                }
+                $net = max(0, (float) ($productData['price_net'] ?? $inventory->oneprice ?? 0));
+                $pricedProduct = clone $inventory;
+                $pricedProduct->price = round($net * 1.27);
+                $grossDiscount = min($pricedProduct->price * $quantity, $card->calculateDiscount($pricedProduct, $quantity));
+                $netDiscount = round($grossDiscount / 1.27, 2);
+                $productItemDiscountNet += $netDiscount;
+                $productItemDiscountGross += $grossDiscount;
+                $cardLineDiscounts[$inventoryId] = ['net' => $netDiscount / $quantity, 'gross' => $grossDiscount / $quantity];
+            }
+        }
+        if ($pointsRedeemed > 0 && $customerCardId <= 0) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['loyalty' => 'Pont beváltásához válasszon ügyfélkártyát.']);
         }
 
         $couponCode = trim((string) $request->input('coupon_code', ''));
@@ -1202,11 +1276,14 @@ $bruttoPrice = round($nettoPrice * (1 + $vatRate/100)); // 40500 * 1.27 = 51435
             'coupon_gross' => $couponGross,
             'giftcard_net' => max(0, (int) $request->input('giftcard', 0)),
             'loyalty_net' => $loyaltyNet,
+            'points_redeemed' => $pointsRedeemed,
             'product_item_discount_net' => $productItemDiscountNet,
             'product_item_discount_gross' => $productItemDiscountGross,
             'coupon_label' => $couponLabel,
             'coupon_id' => $couponId,
             'customer_card_id' => $customerCardId,
+            'card_line_discounts' => $cardLineDiscounts,
+            'customer_card_name' => $card->name ?? null,
         ];
     }
 

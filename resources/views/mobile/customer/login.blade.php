@@ -11,14 +11,14 @@
                 <div class="form-error" role="alert"><i class="fas fa-exclamation-circle" aria-hidden="true"></i><span>{{ $errors->first() }}</span></div>
             @endif
             <div class="field">
-                <label for="customer-email">Email cím</label>
-                <input id="customer-email" name="email" type="email" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" value="{{ old('email') }}" maxlength="255" required>
+                <label for="customer-email">Email cím vagy kártyaszám</label>
+                <input id="customer-email" name="email" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" value="{{ old('email') }}" maxlength="255" required>
             </div>
             <div class="field">
-                <label for="customer-card-code">Kártyakód</label>
+                <label for="customer-card-code">Jelszó</label>
                 <div class="password-field">
                     <input id="customer-card-code" name="password" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" maxlength="50" required>
-                    <button id="toggle-card-code" class="icon-button" type="button" title="Kártyakód megjelenítése" aria-label="Kártyakód megjelenítése" aria-pressed="false"><i class="fas fa-eye" aria-hidden="true"></i></button>
+                    <button id="toggle-card-code" class="icon-button" type="button" title="Jelszó megjelenítése" aria-label="Jelszó megjelenítése" aria-pressed="false"><i class="fas fa-eye" aria-hidden="true"></i></button>
                 </div>
             </div>
             <button class="primary-button" type="submit">Belépés <i class="fas fa-arrow-right" aria-hidden="true"></i></button>
@@ -32,7 +32,7 @@
         const visible = input.type === 'password';
         input.type = visible ? 'text' : 'password';
         this.setAttribute('aria-pressed', String(visible));
-        const label = visible ? 'Kártyakód elrejtése' : 'Kártyakód megjelenítése';
+        const label = visible ? 'Jelszó elrejtése' : 'Jelszó megjelenítése';
         this.setAttribute('aria-label', label);
         this.title = label;
         this.querySelector('i').className = visible ? 'fas fa-eye-slash' : 'fas fa-eye';

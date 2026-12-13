@@ -16,6 +16,12 @@ class CustomerCard extends Model
 {
     use HasFactory;
 
+    public static function allows($user, string $ability): bool
+    {
+        return $user && ($user->hasPermission($ability, static::class)
+            || $user->hasPermission($ability, 'App\\Models\\CustomerCard'));
+    }
+
     protected $fillable = [
         'name',
         'code',
@@ -85,6 +91,27 @@ class CustomerCard extends Model
         return $this->hasMany(CustomerCardProductGroupRule::class, 'customer_card_id', 'id');
     }
 
+    public function discountPeriods()
+    {
+        return $this->hasMany(CustomerCardDiscountPeriod::class, 'customer_card_id');
+    }
+
+    public function pointTransactions()
+    {
+        return $this->hasMany(CustomerCardPointTransaction::class, 'customer_card_id');
+    }
+
+    public function activeDiscountPeriod($date = null): ?CustomerCardDiscountPeriod
+    {
+        $day = \Carbon\Carbon::parse($date ?: now())->toDateString();
+
+        return $this->discountPeriods
+            ->filter(fn ($period) => $period->start_date->toDateString() <= $day
+                && (!$period->end_date || $period->end_date->toDateString() >= $day))
+            ->sortByDesc(fn ($period) => $period->start_date->toDateString() . sprintf('%020d', $period->id))
+            ->first();
+    }
+
     // Scopes
     public function scopeActive($query)
     {
@@ -93,9 +120,11 @@ class CustomerCard extends Model
 
     public function scopeValidForDate($query, $date = null)
     {
-        $date = $date ?: now();
+        $date = \Carbon\Carbon::parse($date ?: now())->toDateString();
         return $query->where('start_date', '<=', $date)
-                    ->where('end_date', '>=', $date);
+                    ->where(function ($query) use ($date) {
+                        $query->whereNull('end_date')->orWhere('end_date', '>=', $date);
+                    });
     }
 
     public function scopeValidForBusiness($query, $businessId)
@@ -124,7 +153,8 @@ class CustomerCard extends Model
             return false;
         }
 
-        if ($date < $this->start_date || $date > $this->end_date) {
+        if (!$this->start_date || $date < $this->start_date->copy()->startOfDay()
+            || ($this->end_date && $date > $this->end_date->copy()->endOfDay())) {
             return false;
         }
 
@@ -132,7 +162,7 @@ class CustomerCard extends Model
             return false;
         }
 
-        if ($customerId && $this->customers->isNotEmpty() && !$this->customers->contains('customer_id', $customerId)) {
+        if ($customerId && !$this->customers->contains('customer_id', $customerId)) {
             return false;
         }
 
@@ -145,15 +175,34 @@ class CustomerCard extends Model
             return 0;
         }
 
-        switch ($this->type) {
+        $period = $this->activeDiscountPeriod();
+        if (!$period) {
+            return 0;
+        }
+
+        $itemData = $product->item_data ?? [];
+        $typeId = $product->termek_tipus_id ?? $product->product_type_id ?? ($itemData['termek_tipus_id'] ?? null);
+        $categoryId = $product->category_id ?? ($itemData['category_id'] ?? null);
+        foreach (['product_types' => $typeId, 'categories' => $categoryId] as $section => $id) {
+            $rule = collect($period->rules[$section] ?? [])->first(function ($rule) use ($id) {
+                return $id && (string) ($rule['id'] ?? '') === (string) $id && isset($rule['value']);
+            });
+            if ($rule) {
+                return $this->ruleAdjustment($rule, (float) $product->price, $quantity, true);
+            }
+        }
+
+        switch ($period->type) {
             case 'percent':
-                return $this->calculatePercentDiscount($product, $quantity);
+            return $this->ruleAdjustment(['type' => 'percent', 'value' => $period->value], (float) $product->price, $quantity, true);
             
             case 'price':
-                return $this->calculateFixedDiscount($quantity);
+                return $this->ruleAdjustment(['type' => 'price', 'value' => $period->value], (float) $product->price, $quantity, true);
             
             case 'product_item':
-                return $this->calculateProductItemDiscount($product, $quantity);
+                $inventoryId = $product->inventory_id ?? $product->product_id ?? $product->id ?? null;
+                return $inventoryId && in_array((string) $inventoryId, array_map('strval', $period->products ?? []), true)
+                    ? max(0, (float) $product->price) * max(0, $quantity) : 0;
             
             default:
                 return 0;
@@ -195,6 +244,54 @@ class CustomerCard extends Model
         return $this->value * $quantity;
     }
 
+    public function ruleAdjustment(array $rule, float $unitPrice, float $quantity = 1, bool $cap = false): float
+    {
+        $base = max(0, $unitPrice) * max(0, $quantity);
+        $value = max(0, (float) ($rule['value'] ?? 0));
+        $amount = ($rule['type'] ?? 'percent') === 'percent'
+            ? $base * min(100, $value) / 100 : $value * max(0, $quantity);
+
+        return round($cap ? min($base, $amount) : $amount, 2);
+    }
+
+    public function calculateScrapBonus(string $metal, float $pricePerGram, float $grams): float
+    {
+        if (!$this->isValidFor() || !in_array($metal, ['gold', 'silver'])) {
+            return 0;
+        }
+
+        $period = $this->activeDiscountPeriod();
+        return $period ? $this->ruleAdjustment($period->rules['scrap_' . $metal] ?? [], $pricePerGram, $grams) : 0;
+    }
+
+    public function calculateServiceDiscount(int $serviceId, float $price, float $quantity = 1): float
+    {
+        if (!$this->isValidFor()) {
+            return 0;
+        }
+        $period = $this->activeDiscountPeriod();
+        $rule = collect($period->rules['services'] ?? [])->firstWhere('id', $serviceId);
+
+        return $rule ? $this->ruleAdjustment($rule, $price, $quantity, true) : 0;
+    }
+
+    public function qualifiesForPurchaseTotal(float $total): bool
+    {
+        $min = $this->rules['purchase_min'] ?? null;
+        $max = $this->rules['purchase_max'] ?? null;
+
+        return ($min !== null || $max !== null)
+            && ($min === null || $total >= $min) && ($max === null || $total <= $max);
+    }
+
+    public function calculatePoints(float $purchaseAmount): float
+    {
+        $amount = (float) ($this->rules['point_amount'] ?? 0);
+        $points = (float) ($this->rules['point_value'] ?? 0);
+
+        return $amount > 0 && $points > 0 ? floor(max(0, $purchaseAmount) / $amount) * $points : 0;
+    }
+
     protected function calculateProductItemDiscount($product, $quantity)
     {
         $inventoryId = $product->inventory_id ?? $product->product_id ?? $product->id ?? null;
@@ -207,22 +304,24 @@ class CustomerCard extends Model
 
     public function getDiscountTypeLabel(): string
     {
-        return match($this->type) {
-            'percent' => $this->value . '%',
-            'price' => number_format($this->value, 0, ',', ' ') . ' HUF',
-            'product_item' => 'Specific Products',
-            default => 'Unknown',
+        $period = $this->isValidFor() ? $this->activeDiscountPeriod() : null;
+        return match($period?->type) {
+            'percent' => $period->value . '%',
+            'price' => number_format($period->value, 0, ',', ' ') . ' HUF',
+            'product_item' => 'Termék alapú',
+            default => 'Nincs érvényes kedvezmény',
         };
     }
 
     public function getIsCurrentlyActiveAttribute(): bool
     {
-        if (!$this->is_active || !$this->start_date || !$this->end_date) {
+        if (!$this->is_active || !$this->start_date) {
             return false;
         }
 
         $today = today();
-        return $today->between($this->start_date->copy()->startOfDay(), $this->end_date->copy()->endOfDay());
+        return $today->gte($this->start_date->copy()->startOfDay())
+            && (!$this->end_date || $today->lte($this->end_date->copy()->endOfDay()));
     }
 
     public function getIsUpcomingAttribute(): bool

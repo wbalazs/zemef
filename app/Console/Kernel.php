@@ -60,6 +60,7 @@ class Kernel extends ConsoleKernel
             ->at('04:00');
 
         $schedule->command('performance:record-daily')->daily();
+        $schedule->command('customercard:expire-points')->dailyAt('00:15');
     }
 
     /**

@@ -2,7 +2,7 @@
 @extends('layouts.app', [
     'activePage' => 'commissions',
     'activeButton' => 'laravel',
-    'title' => 'Kampány részletek',
+    'title' => 'Jutalék részletei',
     'navName' => $commission->name
 ])
 
@@ -14,7 +14,7 @@
                 <nav aria-label="breadcrumb">
                     <ol class="breadcrumb">
                         <li class="breadcrumb-item">
-                            <a href="{{ route('commissions.index') }}">Jutalék kampányok</a>
+                            <a href="{{ route('commissions.index') }}">Jutalékok</a>
                         </li>
                         <li class="breadcrumb-item active">{{ $commission->name }}</li>
                     </ol>
@@ -23,11 +23,11 @@
         </div>
 
         <div class="row">
-            {{-- Kampány infók --}}
+            {{-- Jutalék infók --}}
             <div class="col-md-4">
                 <div class="card">
                     <div class="card-header">
-                        <h4 class="card-title">Kampány adatok</h4>
+                        <h4 class="card-title">Jutalék adatai</h4>
                     </div>
                     <div class="card-body">
                         <table class="table table-borderless">
@@ -49,7 +49,7 @@
                             </tr>
                             <tr>
                                 <th>Időszak:</th>
-                                <td>{{ $commission->start_date->format('Y.m.d') }} - {{ $commission->end_date->format('Y.m.d') }}</td>
+                                <td>{{ $commission->start_date->format('Y.m.d') }} - {{ $commission->duration_type === 'permanent' ? 'határozatlan' : $commission->end_date->format('Y.m.d') }}</td>
                             </tr>
                             <tr>
                                 <th>Státusz:</th>
@@ -65,11 +65,15 @@
                         
                         <h5 class="mt-4">Érintett boltok</h5>
                         <ul class="list-group">
-                            @foreach($commission->businesses as $business)
-                                <li class="list-group-item">
-                                    <i class="fas fa-store"></i> {{ $business->name }}
-                                </li>
-                            @endforeach
+                            @if($commission->applies_to_all_businesses || $commission->businesses->isEmpty())
+                                <li class="list-group-item"><i class="fas fa-store"></i> Minden bolt</li>
+                            @else
+                                @foreach($commission->businesses as $business)
+                                    <li class="list-group-item">
+                                        <i class="fas fa-store"></i> {{ $business->name }}
+                                    </li>
+                                @endforeach
+                            @endif
                         </ul>
                     </div>
                 </div>
@@ -172,9 +176,9 @@
                     <div class="card-header">
                         <div class="d-flex justify-content-between align-items-center">
                             <h4 class="card-title">Számolt jutalékok</h4>
-                            <button class="btn btn-sm btn-warning" onclick="calculateCommission({{ $commission->id }})">
-                                <i class="fas fa-calculator"></i> Újraszámol
-                            </button>
+                            <a class="btn btn-sm btn-warning" href="{{ route('commissions.calculations') }}">
+                                <i class="fas fa-calculator"></i> Számolás megnyitása
+                            </a>
                         </div>
                     </div>
                     <div class="card-body">
@@ -226,7 +230,6 @@
     </div>
 </div>
 
-@include('commissions.partials.calculate-modal', ['campaign' => $commission])
 @endsection
 
 @push('js')
@@ -382,9 +385,5 @@
         
     });
 
-    function calculateCommission(campaignId) {
-        $('#calc_campaign_id').val(campaignId);
-        $('#calculateModal').modal('show');
-    }
 </script>
 @endpush

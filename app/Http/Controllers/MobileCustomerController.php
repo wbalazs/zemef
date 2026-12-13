@@ -21,7 +21,7 @@ class MobileCustomerController extends Controller
     public function authenticate(Request $request)
     {
         $validated = $request->validate([
-            'email' => ['required', 'email', 'max:255'],
+            'email' => ['required', 'string', 'max:255'],
             'password' => ['required', 'string', 'max:50'],
         ]);
         $key = 'mobile-customer-login:' . hash('sha256', (string) $request->ip());
@@ -31,22 +31,26 @@ class MobileCustomerController extends Controller
                 ->withInput(['email' => $validated['email']]);
         }
 
-        $card = CustomerCard::where('code', trim($validated['password']))
-            ->where('is_active', true)
+        $login = trim($validated['email']);
+        $customer = Customer::where('status', 1)
+            ->where(fn ($query) => $query->where('email', $login)->orWhere('loyalty_card_number', $login))
+            ->get()
+            ->first(fn (Customer $candidate) => $candidate->checkCardPassword($validated['password']));
+        $card = $customer?->customerCards()
+            ->where('customer_cards.is_active', true)
+            ->orderByDesc('customer_card_customer.id')
             ->first();
-        $customers = $card ? $card->customers()->where('email', trim($validated['email']))
-            ->where('status', 1)->get() : collect();
-        if ($customers->count() !== 1 || !hash_equals((string) $card->code, trim($validated['password']))) {
+        if (!$customer || !$card) {
             RateLimiter::hit($key, 60);
             return redirect()->route('mobile.customer.login')
-                ->withErrors(['email' => 'Az email cím és a kártyakód párosa nem megfelelő, vagy a kártya inaktív.'])
+                ->withErrors(['email' => 'Az email cím / kártyaszám és a jelszó párosa nem megfelelő, vagy a kártya inaktív.'])
                 ->withInput(['email' => $validated['email']]);
         }
 
         RateLimiter::clear($key);
         $request->session()->regenerate();
         $request->session()->put('mobile_customer', [
-            'customer_id' => $customers->first()->customer_id,
+            'customer_id' => $customer->customer_id,
             'card_id' => $card->id,
         ]);
 
@@ -68,7 +72,13 @@ class MobileCustomerController extends Controller
             return redirect()->route('mobile.customer.login');
         }
 
-        return response()->view('mobile.customer.show', compact('customer', 'card'))
+        $pointsBalance = app(\App\Services\CustomerCardPointLedger::class)->customerBalance($customer->customer_id);
+        $tiers = CustomerCard::where('is_active', true)->get(['name', 'rules']);
+        $tierProgress = app(\App\Services\CustomerCardTierProgress::class);
+        $nextTier = $tierProgress->nextTier($card, $tiers);
+        $pointsToNextTier = $tierProgress->pointsToNextTier($card, $pointsBalance, $tiers);
+
+        return response()->view('mobile.customer.show', compact('customer', 'card', 'pointsBalance', 'nextTier', 'pointsToNextTier'))
             ->header('Cache-Control', 'no-store, private');
     }
 

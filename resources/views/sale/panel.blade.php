@@ -20,19 +20,33 @@
                                     <div class="row">
                                         <div class="col-7">
                                             <label for="customer_select">Ügyfél kiválasztása</label>
-                                            <select class="form-control select2" id="customer_select">
+                                            <select class="form-control" id="customer_select">
                                                 <option value="0">Válasszon...</option>
                                                 @foreach ($customers as $customer)
-                                                    <option value="{{ $customer->customer_id }}">{{ $customer->name }}</option>
+                                                    <option value="{{ $customer->customer_id }}" data-card-ids="{{ trim($customer->loyalty_card_number . ' ' . $customer->loyalty_card_code . ' ' . $customer->card_number) }}">{{ $customer->name }}</option>
                                                 @endforeach
                                             </select>
                                         </div>
                                         <div class="col-1" style="align-self: end;text-align: left;">
                                             <button type="button" class="btn btn-primary mb-1" id="customer_reg_btn"><i class="fa fa-user-plus"></i> </button>
                                         </div>
-                                        <div class="col-4">
-                                            <label for="cardbalance">Hűségkártya p.egyenleg</label>
-                                            <input type="number" class="form-control" id="loyalty_card_balance" readonly>
+                                        <div class="col-2">
+                                            <label for="loyalty_available_points">Elérhető pont</label>
+                                            <input type="number" class="form-control" id="loyalty_available_points" readonly>
+                                        </div>
+                                        <div class="col-2">
+                                            <label for="loyalty_card_balance">Beváltás (Ft)</label>
+                                            <input type="number" class="form-control" id="loyalty_card_balance" min="0" step="1" value="0">
+                                        </div>
+                                    </div>
+
+                                    <div class="row">
+                                        <div class="col-5">
+                                            <label for="customer_card_lookup">Kártyaszám / egyedi kártyakód</label>
+                                            <input type="text" class="form-control" id="customer_card_lookup" autocomplete="off" placeholder="Olvassa be vagy írja be, majd Enter">
+                                        </div>
+                                        <div class="col-7" style="align-self: end;">
+                                            <div id="customer_card_status" class="alert alert-secondary py-2 mb-0" style="display:none;"></div>
                                         </div>
                                     </div>
                            
@@ -288,12 +302,56 @@
                                 </div>
                             </div>
                         </div>
-                        <!-- Add more fields as necessary -->
+                        <div class="row">
+                            <div class="col-lg-6">
+                                <div class="form-group">
+                                    <label class="form-control-label" for="customer_birth_date">Születési dátum</label>
+                                    <input type="date" name="birth_date" id="customer_birth_date" class="form-control">
+                                </div>
+                            </div>
+                            <div class="col-lg-6">
+                                <div class="form-group">
+                                    <label class="form-control-label" for="customer_card_id_new">Ügyfélkártya</label>
+                                    <select name="customer_card_id" id="customer_card_id_new" class="form-control" style="width: 100%;">
+                                        <option value="">Nincs kártya</option>
+                                        @foreach ($customerCards as $customerCard)
+                                            <option value="{{ $customerCard->id }}">{{ $customerCard->name }} ({{ $customerCard->code }})</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="row">
+                            <div class="col-lg-6">
+                                <div class="form-group">
+                                    <label class="form-control-label" for="customer_loyalty_card_number">Kártyaszám</label>
+                                    <input type="text" name="loyalty_card_number" id="customer_loyalty_card_number" class="form-control" maxlength="13" autocomplete="off" placeholder="Üresen hagyva automatikusan generálódik">
+                                </div>
+                            </div>
+                        </div>
                     </form>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-dismiss="modal">Mégse</button>
                     <button type="submit" form="new_customer_form" class="btn btn-primary">Mentés</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="customerGdprModal" tabindex="-1" role="dialog" aria-hidden="true">
+        <div class="modal-dialog" role="document">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Ügyfél regisztrálva</h5>
+                    <button type="button" class="close" data-dismiss="modal" aria-label="Bezárás"><span aria-hidden="true">&times;</span></button>
+                </div>
+                <div class="modal-body">
+                    <p>Az ügyfél létrejött. Nyomtassa ki az ügyfélkártya belépési nyilatkozatot, és kérje az ügyfél aláírását.</p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-dismiss="modal">Bezárás</button>
+                    <a href="#" target="_blank" rel="noopener" class="btn btn-primary" id="customer_gdpr_link"><i class="fa fa-file-pdf-o"></i> Nyilatkozat megnyitása (PDF)</a>
                 </div>
             </div>
         </div>
@@ -474,6 +532,7 @@
         
         // ==================== INITIALIZATION ====================
         function initializePage() {
+            initCustomerSelect();
             initProductSelect();
             initCustomerZip();
             initCustomerForm();
@@ -482,6 +541,21 @@
             //loadAllProductOptions();
         }
         
+        // ==================== CUSTOMER SELECT (name or card id search) ====================
+        function initCustomerSelect() {
+            $('#customer_select').select2({
+                theme: 'bootstrap4',
+                matcher: function(params, data) {
+                    let term = $.trim(params.term || '').toLowerCase();
+                    if (term === '' || !data.element) {
+                        return data;
+                    }
+                    let haystack = (data.text + ' ' + ($(data.element).attr('data-card-ids') || '')).toLowerCase();
+                    return haystack.indexOf(term) > -1 ? data : null;
+                }
+            });
+        }
+
         // ==================== PRODUCT SELECT ====================
         function initProductSelect() {
             $('#product_select').select2({
@@ -644,10 +718,16 @@
                             false, 
                             true
                         );
+                        $(newOption).attr('data-card-ids', [response.data.loyalty_card_number, response.data.loyalty_card_code, response.data.card_number].filter(Boolean).join(' '));
                         $('#customer_select').append(newOption).trigger('change');
                         
                         $('#new_customer_modal').modal('hide');
                         form[0].reset();
+
+                        $('#customer_gdpr_link').attr('href', '/customer/' + response.data.customer_id + '/gdpr-pdf');
+                        $('#new_customer_modal').one('hidden.bs.modal', function() {
+                            $('#customerGdprModal').modal('show');
+                        });
                     } else {
                         showNotification(response.message, 'danger');
                     }
@@ -685,6 +765,7 @@
             $('#customer_select').on('change', handleCustomerSelectChange);
             $('#customer_coupon').on('change blur', handleCouponChange);
             $('#apply_customer_card_btn').on('click', applySelectedCustomerCard);
+            $('#customer_card_lookup').on('keydown', handleCardLookup);
             $('input[name="payment_methods[]"]').on('change', toggleSplitPaymentSection);
             $('#split_cash_amount').on('input', autoFillRemainingSplitAmount);
 
@@ -1138,12 +1219,13 @@
                     data: { customer_id: customer_id },
                     success: function(data) {
                         let datas = JSON.parse(data);
+                        let addr = datas.address || {};
                         $('#customer_address').val(
-                            datas.address.zip + ' ' + 
-                            datas.address.city + ' ' + 
-                            datas.address.address
+                            [addr.zip, addr.city, addr.address].filter(Boolean).join(' ')
                         );
-                        $('#customer_born_place').val(datas.customer.birth_place);
+                        $('#customer_born_place').val(datas.customer.birth_place || '');
+                    },
+                    complete: function() {
                         loadCustomerCards(customer_id);
                     }
                 });
@@ -1153,14 +1235,36 @@
                 selectedCustomerCard = null;
                 $('#customer_discount').val('');
                 $('#loyalty_card_balance').val('');
+                $('#loyalty_available_points').val('');
+                setCustomerCardStatus(null);
             }
 
             refreshSummary();
         }
 
+        function setCustomerCardStatus(text, type = 'secondary') {
+            let box = $('#customer_card_status');
+            if (!text) {
+                box.hide().text('');
+                return;
+            }
+            box.removeClass('alert-secondary alert-success alert-warning alert-danger')
+                .addClass('alert-' + type)
+                .text(text)
+                .show();
+        }
+
+        function describeCustomerCard(card) {
+            let discount = card.type ? card.value + (card.type === 'percent' ? '%' : ' Ft') : 'nincs érvényes kedvezmény';
+            return 'Ügyfélkártya: ' + card.name + ' (' + card.code + ') – kedvezmény: ' + discount + ' – ' + (card.points_balance || 0) + ' pont';
+        }
+
         function loadCustomerCards(customerId) {
             selectedCustomerCard = null;
+            $('#loyalty_available_points').val('');
+            $('#loyalty_card_balance').val(0).removeAttr('max');
             $('#customer_card_select').html('<option value="">- válasszon -</option>');
+            setCustomerCardStatus(null);
 
             $.ajax({
                 url: '/ajax/sale/customer-cards',
@@ -1171,43 +1275,90 @@
                 },
                 success: function(resp) {
                     if (!resp || !resp.success || !Array.isArray(resp.cards) || !resp.cards.length) {
+                        let unavailable = (resp && Array.isArray(resp.unavailable)) ? resp.unavailable : [];
+                        if (unavailable.length) {
+                            setCustomerCardStatus(unavailable.map(function(c) {
+                                return c.name + ' (' + c.code + ') itt nem használható: ' + c.reason + '.';
+                            }).join(' '), 'warning');
+                        } else {
+                            setCustomerCardStatus('Az ügyfélnek nincs ügyfélkártyája.', 'secondary');
+                        }
                         return;
                     }
 
+                    if (resp.cards.length === 1) {
+                        applyCustomerCard(resp.cards[0]);
+                        return;
+                    }
+
+                    setCustomerCardStatus('Az ügyfélnek ' + resp.cards.length + ' érvényes kártyája van, válasszon!', 'warning');
+
                     $.each(resp.cards, function(_, card) {
-                        let label = card.name + ' (' + card.code + ') - ' + card.type + ' - ' + card.value;
+                        let label = card.name + ' (' + card.code + ')' + (card.type ? ' - ' + card.type + ' - ' + card.value : ' - Nincs érvényes kedvezmény') + ' - ' + card.points_balance + ' pont';
                         let option = new Option(label, card.id, false, false);
                         $(option).data('card', card);
                         $('#customer_card_select').append(option);
                     });
 
                     $('#customerCardModal').modal('show');
+                },
+                error: function() {
+                    setCustomerCardStatus('Az ügyfélkártyák lekérdezése sikertelen.', 'danger');
+                    showNotification('Az ügyfélkártyák lekérdezése sikertelen.', 'danger');
                 }
             });
         }
 
+        function applyCustomerCard(card) {
+            selectedCustomerCard = card;
+
+            $('#customer_discount').val('');
+            $('#loyalty_available_points').val(card.points_balance || 0);
+            $('#loyalty_card_balance').val(0).attr('max', card.points_balance || 0);
+            setCustomerCardStatus(describeCustomerCard(card), 'success');
+            refreshSummary();
+        }
+
         function applySelectedCustomerCard() {
             let card = $('#customer_card_select option:selected').data('card');
-            if (!card) {
-                $('#customerCardModal').modal('hide');
+            $('#customerCardModal').modal('hide');
+            if (card) {
+                applyCustomerCard(card);
+            }
+        }
+
+        function handleCardLookup(e) {
+            if (e.which !== 13) {
+                return;
+            }
+            e.preventDefault();
+
+            let code = String($(this).val() || '').trim();
+            if (!code) {
                 return;
             }
 
-            selectedCustomerCard = card;
+            $.ajax({
+                url: '/ajax/sale/find-customer-by-card',
+                type: 'POST',
+                data: { card: code, _token: '{{ csrf_token() }}' },
+                success: function(resp) {
+                    if (!resp || !resp.success) {
+                        showNotification((resp && resp.message) ? resp.message : 'Nincs ilyen kártya.', 'warning');
+                        $('#customer_card_lookup').select();
+                        return;
+                    }
 
-            if (card.type === 'percent') {
-                $('#customer_discount').val(card.value || 0);
-                $('#loyalty_card_balance').val('');
-            } else if (card.type === 'price') {
-                $('#loyalty_card_balance').val(card.value || 0);
-                $('#customer_discount').val('');
-            } else {
-                $('#customer_discount').val('');
-                $('#loyalty_card_balance').val('');
-            }
-
-            $('#customerCardModal').modal('hide');
-            refreshSummary();
+                    if (!$('#customer_select option[value="' + resp.customer_id + '"]').length) {
+                        $('#customer_select').append(new Option(resp.name, resp.customer_id, false, false));
+                    }
+                    $('#customer_select').val(resp.customer_id).trigger('change');
+                    $('#customer_card_lookup').val('');
+                },
+                error: function() {
+                    showNotification('A kártya keresése sikertelen.', 'danger');
+                }
+            });
         }
 
         function handleCouponChange() {

@@ -9,7 +9,7 @@ class TempSale extends Model
     protected $table = 'temp_sales';
 
     protected $fillable = [
-        'customer_id', 'customer_name', 'customer_address', 'sale_type',
+        'customer_id', 'customer_card_id', 'customer_name', 'customer_address', 'sale_type',
         'total_net', 'total_gross', 'discount', 'coupon', 'giftcard',
         'loyalty', 'final_total_net', 'final_total_gross', 'payment_method',
         'employee_id', 'employee_name','booking_max_date','booking_price',

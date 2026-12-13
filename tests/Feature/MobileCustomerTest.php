@@ -34,7 +34,14 @@ class MobileCustomerTest extends TestCase
             DB::statement('CREATE TEMPORARY TABLE `' . $table . '` (' . implode(', ', $definitions) . ') ENGINE=InnoDB');
             $this->temporaryTables[] = $table;
         }
-        $this->customer = Customer::create(['name' => 'Test Customer', 'email' => 'customer@example.test', 'phone' => '+36 30 123 4567', 'status' => 1]);
+        DB::statement('CREATE TEMPORARY TABLE customer_card_point_transactions (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, customer_card_id BIGINT UNSIGNED, customer_id BIGINT UNSIGNED, temp_sale_id BIGINT UNSIGNED NULL, source_transaction_id BIGINT UNSIGNED NULL, type VARCHAR(20), points DECIMAL(12,2), expires_at DATE NULL, created_at TIMESTAMP NULL, updated_at TIMESTAMP NULL) ENGINE=InnoDB');
+        $this->temporaryTables[] = 'customer_card_point_transactions';
+        $this->customer = Customer::create([
+            'name' => 'Test Customer', 'email' => 'customer@example.test', 'phone' => '+36 30 123 4567', 'status' => 1,
+        ]);
+        $this->customer->loyalty_card_number = '1234567890123';
+        $this->customer->loyalty_card_code = 'UNIQUE-CUSTOMER-CODE';
+        $this->customer->save();
         $this->card = CustomerCard::create(['name' => 'Customer Card', 'code' => 'SECRET-123', 'type' => 'percent', 'value' => 12.5,
             'start_date' => today()->subDay(), 'end_date' => today()->addMonth(), 'is_active' => true]);
         $this->card->customers()->attach($this->customer->customer_id);
@@ -50,7 +57,7 @@ class MobileCustomerTest extends TestCase
 
     private function credentials(): array
     {
-        return ['email' => $this->customer->email, 'password' => $this->card->code];
+        return ['email' => $this->customer->email, 'password' => $this->customer->loyalty_card_number];
     }
 
     public function test_guest_routes_and_successful_customer_session(): void
@@ -66,6 +73,30 @@ class MobileCustomerTest extends TestCase
         $this->post('/mobil/customer/logout')->assertRedirect(route('mobile.customer.login'))
             ->assertSessionMissing('mobile_customer')->assertSessionHas('erp_test_state', 'preserved');
         $this->get('/mobil/customer')->assertRedirect(route('mobile.customer.login'));
+    }
+
+    public function test_duplicate_links_for_the_same_customer_allow_login(): void
+    {
+        $this->card->customers()->attach($this->customer->customer_id);
+        $this->assertSame(2, $this->card->customers()->count());
+        $this->post('/mobil/customer/login', $this->credentials())
+            ->assertRedirect(route('mobile.customer'))
+            ->assertSessionHas('mobile_customer.customer_id', $this->customer->customer_id);
+        $this->get('/mobil/customer')->assertOk()->assertSee('Test Customer');
+    }
+
+    public function test_login_by_card_number_and_custom_password(): void
+    {
+        $this->post('/mobil/customer/login', ['email' => $this->customer->loyalty_card_number, 'password' => $this->customer->loyalty_card_number])
+            ->assertRedirect(route('mobile.customer'));
+        $this->post('/mobil/customer/logout');
+
+        $this->customer->setCardPassword('titok-jelszo');
+        $this->customer->save();
+        $this->post('/mobil/customer/login', ['email' => $this->customer->email, 'password' => $this->customer->loyalty_card_number])
+            ->assertSessionHasErrors('email')->assertSessionMissing('mobile_customer');
+        $this->post('/mobil/customer/login', ['email' => $this->customer->loyalty_card_number, 'password' => 'titok-jelszo'])
+            ->assertRedirect(route('mobile.customer'));
     }
 
     public function test_unrelated_email_and_inactive_card_cannot_log_in(): void
@@ -96,5 +127,22 @@ class MobileCustomerTest extends TestCase
         }
         $this->post('/mobil/customer/login', $this->credentials())->assertSessionHasErrors('email')->assertSessionMissing('mobile_customer');
         $this->get('/mobil/customer/login')->assertSee('Túl sok sikertelen próbálkozás');
+    }
+
+    public function test_mobile_card_shows_customer_balance_and_next_tier_points(): void
+    {
+        $this->card->update(['rules' => ['tier_points' => 100]]);
+        $nextTier = CustomerCard::create(['name' => 'Diamond', 'code' => 'DIAMOND', 'type' => 'percent', 'value' => 15,
+            'start_date' => today()->subDay(), 'end_date' => null, 'is_active' => true,
+            'rules' => ['tier_points' => 500]]);
+        \App\Models\CustomerCard\CustomerCardPointTransaction::create([
+            'customer_card_id' => $this->card->id, 'customer_id' => $this->customer->customer_id,
+            'type' => 'earned', 'points' => 120, 'expires_at' => today()->addMonth(),
+        ]);
+
+        $this->post('/mobil/customer/login', $this->credentials());
+        $this->get('/mobil/customer')->assertOk()
+            ->assertSee($this->customer->loyalty_card_number)
+            ->assertSee('120 pont')->assertSee('Diamond')->assertSee('380 pont');
     }
 }

@@ -20,35 +20,56 @@ class CommissionCalculator
     /**
      * Számolt jutalékokat egy adott időszakra
      */
-    public function calculateForPeriod($startDate, $endDate, $businessId = null)
-{
+    public function calculateForPeriod(
+        $startDate,
+        $endDate,
+        $businessId = null,
+        array $campaignIds = []
+    ) {
     $campaigns = CommissionCampaign::where('status', 'active')
+        ->when($campaignIds, fn ($query) => $query->whereIn('id', $campaignIds))
         ->where('start_date', '<=', $endDate)
-        ->where('end_date', '>=', $startDate)
+        ->where(fn ($query) => $query
+            ->whereNull('end_date')
+            ->orWhere('end_date', '>=', $startDate))
         ->when($businessId, function ($query) use ($businessId) {
-            $query->whereHas('businesses', function ($q) use ($businessId) {
-                // Specify the table name to avoid ambiguity
-                $q->where('commission_campaign_business.business_id', $businessId);
+            $query->where(function ($query) use ($businessId) {
+                $query->where('applies_to_all_businesses', true)
+                    ->orWhereDoesntHave('businesses')
+                    ->orWhereHas('businesses', function ($q) use ($businessId) {
+                        $q->where('commission_campaign_business.business_id', $businessId);
+                    });
             });
         })
         ->get();
 
-    foreach ($campaigns as $campaign) {
-        $this->calculateCampaignCommissions($campaign, $startDate, $endDate);
-    }
-    
-    return count($campaigns);
+    return DB::transaction(function () use ($campaigns, $startDate, $endDate, $businessId) {
+        foreach ($campaigns as $campaign) {
+            $this->calculateCampaignCommissions($campaign, $startDate, $endDate, $businessId);
+        }
+
+        return count($campaigns);
+    });
 }
 
     /**
      * Kampány jutalékok számolása
      */
-    protected function calculateCampaignCommissions($campaign, $startDate, $endDate)
+    protected function calculateCampaignCommissions($campaign, $startDate, $endDate, $businessId = null)
     {
-        $businessIds = $campaign->businesses->pluck('business_id')->toArray();
-        
+        if ($campaign->applies_to_all_businesses || $campaign->businesses->isEmpty()) {
+            $businessIds = Business::pluck('business_id')->all();
+        } else {
+            $businessIds = $campaign->businesses->pluck('business_id')->all();
+        }
+
+        if ($businessId) {
+            $businessIds = in_array((int) $businessId, $businessIds, true)
+                ? [(int) $businessId]
+                : [];
+        }
+
         if (empty($businessIds)) {
-            Log::warning('Campaign has no businesses assigned', ['campaign_id' => $campaign->id]);
             return 0;
         }
         
@@ -79,7 +100,35 @@ class CommissionCalculator
      * Eladások utáni jutalék számolás - TOVÁBBFEJLESZTETT VERZIÓ
      */
     protected function calculateSalesCommissions($campaign, $businessIds, $startDate, $endDate)
-{
+    {
+        $periodStart = Carbon::parse($startDate)->startOfDay();
+        $periodEnd = Carbon::parse($endDate)->endOfDay();
+        $effectiveStart = $campaign->start_date->greaterThan($periodStart)
+            ? $campaign->start_date->copy()->startOfDay()
+            : $periodStart;
+        $effectiveEnd = $campaign->end_date && $campaign->end_date->lessThan($periodEnd)
+            ? $campaign->end_date->copy()->endOfDay()
+            : $periodEnd;
+
+        $paidCount = EmployeeCommission::where('commission_campaign_id', $campaign->id)
+            ->whereIn('business_id', $businessIds)
+            ->whereDate('calculation_period_start', $periodStart)
+            ->whereDate('calculation_period_end', $periodEnd)
+            ->where('status', 'paid')
+            ->count();
+
+        if ($paidCount > 0) {
+            throw new \RuntimeException('A kiválasztott időszakhoz tartozó jutalék már ki van fizetve.');
+        }
+
+        EmployeeCommission::where('commission_campaign_id', $campaign->id)
+            ->whereIn('business_id', $businessIds)
+            ->whereDate('calculation_period_start', $periodStart)
+            ->whereDate('calculation_period_end', $periodEnd)
+            ->where('status', 'calculated')
+            ->where('is_manual', false)
+            ->delete();
+
     // Alap jutalék szabályok
     $basicRules = $campaign->commissionRules()
         ->where('rule_type', 'basic')
@@ -94,36 +143,111 @@ class CommissionCalculator
 
     foreach ($businessIds as $businessId) {
         // Bolt szintű teljesítmény
-        $businessPerformance = $this->getBusinessPerformance($businessId, $startDate, $endDate);
-        
-        // Alkalmazottak teljesítménye - FIXED with correct pivot table and column names
         $employees = Employee::whereHas('businesses', function ($q) use ($businessId) {
             $q->where('business_employee.business_business_id', $businessId);
         })->get();
 
         foreach ($employees as $employee) {
-            $employeePerformance = $this->getEmployeePerformance($employee->employee_id, $businessId, $startDate, $endDate);
-            
-            // Alap jutalék számolás
-            $this->calculateBasicCommission(
-                $campaign,
-                $employee,
-                $businessId,
-                $employeePerformance,
-                $basicRules
-            );
+            foreach ($basicRules as $rule) {
+                $performance = $this->getEmployeePerformance(
+                    $employee->employee_id,
+                    $businessId,
+                    $effectiveStart,
+                    $effectiveEnd,
+                    $rule->category_id
+                );
 
-            // Cél jutalék számolás (ha elérte a célt)
-            $this->calculateTargetCommission(
-                $campaign,
-                $employee,
-                $businessId,
-                $employeePerformance,
-                $targetRules
-            );
+                $this->createCommission(
+                    $campaign,
+                    $rule,
+                    $employee,
+                    $businessId,
+                    $performance,
+                    $periodStart,
+                    $periodEnd
+                );
+            }
+
+            foreach ($targetRules as $rule) {
+                $ruleStart = $effectiveStart;
+                $ruleEnd = $effectiveEnd;
+
+                if ($rule->period_type === 'weekly' && $rule->period_week) {
+                    $monthStart = $effectiveStart->copy()->startOfMonth();
+                    $ruleStart = $monthStart->copy()->addWeeks($rule->period_week - 1)->startOfWeek();
+                    $ruleEnd = $ruleStart->copy()->endOfWeek();
+                    $ruleStart = $ruleStart->max($effectiveStart);
+                    $ruleEnd = $ruleEnd->min($effectiveEnd);
+                }
+
+                $performance = $this->getEmployeePerformance(
+                    $employee->employee_id,
+                    $businessId,
+                    $ruleStart,
+                    $ruleEnd,
+                    null,
+                    true
+                );
+
+                if ($performance < (float) $rule->threshold_min) {
+                    continue;
+                }
+
+                $baseAmount = $performance - (float) $rule->threshold_min;
+                if ($rule->threshold_max) {
+                    $baseAmount = min(
+                        $baseAmount,
+                        (float) $rule->threshold_max - (float) $rule->threshold_min
+                    );
+                }
+
+                $this->createCommission(
+                    $campaign,
+                    $rule,
+                    $employee,
+                    $businessId,
+                    max(0, $baseAmount),
+                    $periodStart,
+                    $periodEnd
+                );
+            }
         }
     }
-}
+    }
+
+    protected function createCommission(
+        CommissionCampaign $campaign,
+        CommissionRule $rule,
+        Employee $employee,
+        $businessId,
+        $baseAmount,
+        Carbon $periodStart,
+        Carbon $periodEnd
+    ): void {
+        $amount = match ($rule->commission_type) {
+            'percentage', 'difference_percentage' => $baseAmount * ((float) $rule->commission_value / 100),
+            'fixed_amount' => (float) $rule->commission_value,
+            default => 0,
+        };
+
+        if ($amount <= 0 || $baseAmount <= 0) {
+            return;
+        }
+
+        EmployeeCommission::create([
+            'employee_id' => $employee->employee_id,
+            'business_id' => $businessId,
+            'commission_campaign_id' => $campaign->id,
+            'commission_rule_id' => $rule->id,
+            'source_type' => 'sales',
+            'amount' => round($amount, 2),
+            'base_amount' => round($baseAmount, 2),
+            'commission_date' => $periodEnd->copy()->startOfDay(),
+            'calculation_period_start' => $periodStart,
+            'calculation_period_end' => $periodEnd,
+            'status' => 'calculated',
+        ]);
+    }
     protected function calculateTargetCommission($campaign, $employee, $businessId, $performance, $rules)
     {
         foreach ($rules as $rule) {
@@ -448,12 +572,44 @@ class CommissionCalculator
     /**
      * Alkalmazott teljesítmény lekérése
      */
-    protected function getEmployeePerformance($employeeId, $businessId, $startDate, $endDate)
+    protected function getEmployeePerformance(
+        $employeeId,
+        $businessId,
+        $startDate,
+        $endDate,
+        $categoryId = null,
+        bool $excludeInvestmentGold = false
+    )
     {
-        return TempSale::where('employee_id', $employeeId)
+        $sales = TempSale::where('employee_id', $employeeId)
             ->where('business_id', $businessId)
             ->whereBetween('created_at', [$startDate, $endDate])
-            ->sum('final_total_gross');
+            ->where(function ($query) {
+                $query->where('sale_type', '!=', 'booking')
+                    ->orWhereNull('sale_type')
+                    ->orWhereColumn('booking_price', '>=', 'final_total_gross');
+            });
+
+        if (!$categoryId && !$excludeInvestmentGold) {
+            return (float) $sales->sum('final_total_gross');
+        }
+
+        $saleIds = (clone $sales)->pluck('id');
+        $items = DB::table('temp_sale_items')
+            ->whereIn('temp_sale_id', $saleIds)
+            ->join('products', 'products.product_id', '=', 'temp_sale_items.product_id');
+
+        if ($categoryId) {
+            $items->where('products.category_id', $categoryId);
+        }
+
+        if ($excludeInvestmentGold) {
+            $items->join('categories', 'categories.id', '=', 'products.category_id')
+                ->whereRaw("LOWER(categories.name) NOT LIKE '%befektetési arany%'")
+                ->whereRaw("LOWER(categories.name) NOT LIKE '%befektetesi arany%'");
+        }
+
+        return (float) $items->sum(DB::raw('temp_sale_items.price_gross * temp_sale_items.quantity'));
     }
 
     /**

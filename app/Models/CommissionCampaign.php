@@ -10,16 +10,19 @@ class CommissionCampaign extends Model
 {
     protected $fillable = [
         'name',
+        'duration_type',
         'start_date',
         'end_date',
         'campaign_type',
+        'applies_to_all_businesses',
         'status',
         'description'
     ];
 
     protected $casts = [
         'start_date' => 'date',
-        'end_date' => 'date'
+        'end_date' => 'date',
+        'applies_to_all_businesses' => 'boolean'
     ];
 
    public function businesses()

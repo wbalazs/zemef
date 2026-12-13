@@ -9,6 +9,7 @@ class CommissionRule extends Model
     protected $fillable = [
         'commission_campaign_id',
         'rule_type', // 'basic', 'target'
+        'category_id',
         'commission_type', // 'percentage', 'fixed_amount', 'per_gram', 'difference_percentage'
         'threshold_min',
         'threshold_max',

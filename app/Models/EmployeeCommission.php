@@ -14,12 +14,15 @@ class EmployeeCommission extends Model
         'business_id',
         'commission_campaign_id',
         'commission_rule_id',
+        'is_manual',
         'source_type',
         'source_id',
         'amount',
         'base_amount',
         'quantity',
         'commission_date',
+        'calculation_period_start',
+        'calculation_period_end',
         'status',
         'paid_date',
         'payment_method',
@@ -31,6 +34,9 @@ class EmployeeCommission extends Model
         'base_amount' => 'decimal:2',
         'quantity' => 'decimal:2',
         'commission_date' => 'date',
+        'calculation_period_start' => 'date',
+        'calculation_period_end' => 'date',
+        'is_manual' => 'boolean',
         'paid_date' => 'date'
     ];
 

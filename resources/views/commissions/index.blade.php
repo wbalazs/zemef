@@ -2,8 +2,8 @@
 @extends('layouts.app', [
     'activePage' => 'commissions',
     'activeButton' => 'laravel',
-    'title' => 'Jutalék kampányok',
-    'navName' => 'Jutalék kampányok'
+    'title' => 'Jutalékok',
+    'navName' => 'Jutalékok'
 ])
 
 @section('content')
@@ -14,14 +14,14 @@
                 <div class="card strpied-tabled-with-hover">
                     <div class="card-header">
                         <div class="d-flex justify-content-between align-items-center">
-                            <h4 class="card-title">Jutalék kampányok</h4>
+                            <h4 class="card-title">Jutalékok</h4>
                             @if(Auth::user()->hasPermission('create', App\Models\CommissionCampaign::class))
                                 <a href="{{ route('commissions.create') }}" class="btn btn-primary btn-round">
-                                    <i class="fas fa-plus"></i> Új kampány
+                                    <i class="fas fa-plus"></i> Új jutalék
                                 </a>
                             @endif
                         </div>
-                        <p class="card-category">Aktív és befejezett jutalék kampányok</p>
+                        <p class="card-category">Aktív és befejezett jutalékok</p>
                     </div>
                     
                     <div class="card-body">
@@ -33,7 +33,7 @@
                                     <select class="form-control select2" id="business_filter" name="business_filter">
                                         <option value="">Összes bolt</option>
                                         @foreach($businesses ?? [] as $business)
-                                            <option value="{{ $business->id }}">{{ $business->name }}</option>
+                                            <option value="{{ $business->business_id }}">{{ $business->name }}</option>
                                         @endforeach
                                     </select>
                                 </div>
@@ -106,17 +106,21 @@
                                             @endswitch
                                         </td>
                                         <td>
-                                            {{ $campaign->start_date->format('Y.m.d') }} - 
-                                            {{ $campaign->end_date->format('Y.m.d') }}
+                                            {{ $campaign->start_date->format('Y.m.d') }} -
+                                            {{ $campaign->duration_type === 'permanent' ? 'határozatlan' : $campaign->end_date->format('Y.m.d') }}
                                         </td>
                                         <td>
-                                            @foreach($campaign->businesses as $index => $business)
-                                                @if($index < 3)
-                                                    <span class="badge badge-info">{{ $business->name }}</span>
+                                            @if($campaign->applies_to_all_businesses || $campaign->businesses->isEmpty())
+                                                <span class="badge badge-success">Minden bolt</span>
+                                            @else
+                                                @foreach($campaign->businesses as $index => $business)
+                                                    @if($index < 3)
+                                                        <span class="badge badge-info">{{ $business->name }}</span>
+                                                    @endif
+                                                @endforeach
+                                                @if($campaign->businesses->count() > 3)
+                                                    <span class="badge badge-info">+{{ $campaign->businesses->count() - 3 }}</span>
                                                 @endif
-                                            @endforeach
-                                            @if($campaign->businesses->count() > 3)
-                                                <span class="badge badge-info">+{{ $campaign->businesses->count() - 3 }}</span>
                                             @endif
                                         </td>
                                         <td>
@@ -137,8 +141,8 @@
                                                 </a>
                                             @endif
                                             @if(Auth::user()->hasPermission('edit', App\Models\CommissionCampaign::class))
-                                                <a href="#" class="btn btn-sm btn-warning" 
-                                                onclick="calculateCommission({{ $campaign->id }})" title="Jutalék számolás">
+                                                <a href="{{ route('commissions.calculations') }}" class="btn btn-sm btn-warning"
+                                                   title="Jutalék számolás">
                                                     <i class="fas fa-calculator"></i>
                                                 </a>
                                             @endif
@@ -164,52 +168,6 @@
         </div>
     </div>
 </div>
-
-@push('modals')
-{{-- Számolás modal --}}
-<div class="modal fade" id="calculateModal" tabindex="-1" role="dialog" aria-hidden="true">
-    <div class="modal-dialog" role="document">
-        <div class="modal-content">
-            <form id="calculateForm" method="POST" action="{{ route('commissions.calculate') }}">
-                @csrf
-                <div class="modal-header">
-                    <h5 class="modal-title">Jutalék számolás</h5>
-                    <button type="button" class="close" data-dismiss="modal" aria-label="Close">
-                        <span aria-hidden="true">&times;</span>
-                    </button>
-                </div>
-                <div class="modal-body">
-                    <input type="hidden" name="campaign_id" id="calc_campaign_id">
-                    
-                    <div class="form-group">
-                        <label>Kezdő dátum</label>
-                        <input type="text" class="form-control datepicker" name="start_date" required>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label>Vég dátum</label>
-                        <input type="text" class="form-control datepicker" name="end_date" required>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label>Bolt (opcionális)</label>
-                        <select class="form-control select2" name="business_id">
-                            <option value="">Összes bolt</option>
-                            @foreach($businesses ?? [] as $business)
-                                <option value="{{ $business->id }}">{{ $business->name }}</option>
-                            @endforeach
-                        </select>
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-dismiss="modal">Mégse</button>
-                    <button type="submit" class="btn btn-primary">Számolás</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-@endpush
 
 @push('js')
 <script>
@@ -286,11 +244,6 @@
         $('#status_filter').val('');
         $('#type_filter').val('');
         $('#campaigns-table').DataTable().search('').draw();
-    }
-    
-    function calculateCommission(campaignId) {
-        $('#calc_campaign_id').val(campaignId);
-        $('#calculateModal').modal('show');
     }
     
     function deleteCampaign(id) {

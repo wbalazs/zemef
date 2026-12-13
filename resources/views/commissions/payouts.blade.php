@@ -1,7 +1,7 @@
 {{-- resources/views/commissions/payouts.blade.php --}}
 @extends('layouts.app', [
     'activePage' => 'payouts',
-    'activeButton' => 'laravel',
+    'activeButton' => 'commissions',
     'title' => 'Jutalék kifizetések',
     'navName' => 'Kifizetések'
 ])
@@ -29,7 +29,7 @@
                                         <select class="form-control select2" name="business_id" required>
                                             <option value="">Válassz boltot</option>
                                             @foreach($businesses as $business)
-                                                <option value="{{ $business->id }}">{{ $business->name }}</option>
+                                                <option value="{{ $business->business_id }}">{{ $business->name }}</option>
                                             @endforeach
                                         </select>
                                     </div>
@@ -41,7 +41,7 @@
                                         <select class="form-control select2" name="employee_id" required>
                                             <option value="">Válassz alkalmazottat</option>
                                             @foreach($employees as $employee)
-                                                <option value="{{ $employee->id }}">
+                                                <option value="{{ $employee->employee_id }}">
                                                     {{ $employee->lastname }} {{ $employee->firstname }}
                                                 </option>
                                             @endforeach

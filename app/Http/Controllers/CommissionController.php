@@ -8,8 +8,10 @@ use App\Models\EmployeeCommission;
 use App\Models\Business;
 use App\Models\Employee;
 use App\Services\CommissionCalculator;
+use App\Category;
 use Illuminate\Http\Request;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class CommissionController extends Controller
 {
@@ -38,20 +40,24 @@ class CommissionController extends Controller
     public function create()
     {
         $businesses = Business::all();
-        return view('commissions.create', compact('businesses'));
+        $categories = Category::where('status', 1)->orderBy('name')->get(['id', 'name']);
+
+        return view('commissions.create', compact('businesses', 'categories'));
     }
 
     public function store(Request $request)
     {
         $validated = $request->validate([
             'name' => 'required|string|max:255',
+            'duration_type' => 'required|in:permanent,periodic',
             'start_date' => 'required|date',
-            'end_date' => 'required|date|after:start_date',
+            'end_date' => 'nullable|required_if:duration_type,periodic|date|after:start_date',
             'campaign_type' => 'required|in:sales,gold_purchase,expired_ticket,pawn,other',
-            'businesses' => 'required|array',
+            'businesses' => 'nullable|array',
             'businesses.*' => 'exists:businesses,business_id',
             'rules' => 'required|array',
             'rules.*.rule_type' => 'required|in:basic,target',
+            'rules.*.category_id' => 'nullable|exists:categories,id',
             'rules.*.commission_type' => 'required|in:percentage,fixed_amount,per_gram,difference_percentage',
             'rules.*.threshold_min' => 'nullable|numeric',
             'rules.*.commission_value' => 'required|numeric',
@@ -59,21 +65,34 @@ class CommissionController extends Controller
             'rules.*.period_week' => 'nullable|integer|between:1,4'
         ]);
 
-        $campaign = CommissionCampaign::create([
-            'name' => $validated['name'],
-            'start_date' => $validated['start_date'],
-            'end_date' => $validated['end_date'],
-            'campaign_type' => $validated['campaign_type']
-        ]);
+        $appliesToAllBusinesses = empty($validated['businesses']);
 
-        $campaign->businesses()->attach($validated['businesses']);
+        DB::transaction(function () use ($validated, $appliesToAllBusinesses) {
+            $campaign = CommissionCampaign::create([
+                'name' => $validated['name'],
+                'duration_type' => $validated['duration_type'],
+                'start_date' => $validated['start_date'],
+                'end_date' => $validated['duration_type'] === 'periodic'
+                    ? $validated['end_date']
+                    : '9999-12-31',
+                'campaign_type' => $validated['campaign_type'],
+                'applies_to_all_businesses' => $appliesToAllBusinesses,
+            ]);
 
-        foreach ($validated['rules'] as $rule) {
-            $campaign->commissionRules()->create($rule);
-        }
+            if (!$appliesToAllBusinesses) {
+                $campaign->businesses()->attach($validated['businesses']);
+            }
+
+            foreach ($validated['rules'] as $rule) {
+                if ($rule['rule_type'] === 'target') {
+                    $rule['category_id'] = null;
+                }
+                $campaign->commissionRules()->create($rule);
+            }
+        });
 
         return redirect()->route('commissions.index')
-            ->with('success', 'Jutalék kampány sikeresen létrehozva!');
+            ->with('success', 'Jutalék sikeresen létrehozva!');
     }
 
     public function show(CommissionCampaign $commission)
@@ -84,23 +103,82 @@ class CommissionController extends Controller
 
     public function calculate(Request $request)
     {
-        $request->validate([
-            'campaign_id' => 'required|exists:commission_campaigns,id',
+        $validated = $request->validate([
+            'campaign_ids' => 'nullable|array|min:1',
+            'campaign_ids.*' => 'exists:commission_campaigns,id',
+            'campaign_id' => 'nullable|exists:commission_campaigns,id',
             'start_date' => 'required|date',
-            'end_date' => 'required|date|after:start_date',
-            'business_id' => 'nullable|exists:businesses,id'
+            'end_date' => 'required|date|after_or_equal:start_date',
+            'business_id' => 'nullable|exists:businesses,business_id'
         ]);
 
-        $campaign = CommissionCampaign::find($request->campaign_id);
-        
-        $this->calculator->calculateForPeriod(
-            $request->start_date,
-            $request->end_date,
-            $request->business_id
+        $campaignIds = $validated['campaign_ids'] ?? (
+            !empty($validated['campaign_id']) ? [$validated['campaign_id']] : []
         );
 
-        return redirect()->back()
-            ->with('success', 'Jutalékok sikeresen kiszámolva!');
+        if (empty($campaignIds)) {
+            return redirect()->back()->withErrors([
+                'campaign_ids' => 'Legalább egy jutalékot ki kell választani.',
+            ]);
+        }
+
+        try {
+            $count = $this->calculator->calculateForPeriod(
+                $validated['start_date'],
+                $validated['end_date'],
+                $validated['business_id'] ?? null,
+                $campaignIds
+            );
+        } catch (\RuntimeException $exception) {
+            return redirect()->back()->withErrors(['calculation' => $exception->getMessage()]);
+        }
+
+        $totals = EmployeeCommission::whereIn('commission_campaign_id', $campaignIds)
+            ->whereDate('calculation_period_start', $validated['start_date'])
+            ->whereDate('calculation_period_end', $validated['end_date'])
+            ->where('status', 'calculated')
+            ->selectRaw('COUNT(*) as item_count, COALESCE(SUM(amount), 0) as total_amount')
+            ->first();
+
+        return redirect()->route('commissions.calculations', [
+            'start_date' => $validated['start_date'],
+            'end_date' => $validated['end_date'],
+            'business_id' => $validated['business_id'] ?? null,
+        ])->with('success', sprintf(
+            '%d jutalék sikeresen kiszámolva. %s Ft kifizetendő összeg.',
+            $count,
+            number_format((float) $totals->total_amount, 0, ',', ' ')
+        ));
+    }
+
+    public function calculations(Request $request)
+    {
+        $businesses = Business::orderBy('name')->get();
+        $campaigns = CommissionCampaign::with('commissionRules')
+            ->where('status', 'active')
+            ->orderBy('name')
+            ->get();
+        $employees = Employee::orderBy('lastname')->orderBy('firstname')->get();
+
+        $results = collect();
+        if ($request->filled(['start_date', 'end_date'])) {
+            $results = EmployeeCommission::with(['employee', 'business', 'campaign'])
+                ->whereBetween('commission_date', [$request->start_date, $request->end_date])
+                ->when($request->business_id, fn ($query) => $query->where('business_id', $request->business_id))
+                ->get()
+                ->groupBy(fn ($commission) => $commission->employee_id . ':' . $commission->business_id)
+                ->map(function ($items) {
+                    return [
+                        'employee' => $items->first()->employee,
+                        'business' => $items->first()->business,
+                        'amount' => $items->sum('amount'),
+                        'items' => $items,
+                    ];
+                })
+                ->values();
+        }
+
+        return view('commissions.calculations', compact('businesses', 'campaigns', 'employees', 'results'));
     }
 
     public function performance(Request $request)
@@ -135,24 +213,79 @@ class CommissionController extends Controller
         ));
     }
 
+    public function payouts()
+    {
+        $businesses = Business::orderBy('name')->get();
+        $employees = Employee::orderBy('lastname')->orderBy('firstname')->get();
+        $payouts = EmployeeCommission::with(['employee', 'business'])
+            ->where('status', 'paid')
+            ->latest('paid_date')
+            ->get();
+
+        return view('commissions.payouts', compact('businesses', 'employees', 'payouts'));
+    }
+
+    public function addManualCommission(Request $request)
+    {
+        $validated = $request->validate([
+            'commission_campaign_id' => 'required|exists:commission_campaigns,id',
+            'employee_id' => 'required|exists:employees,employee_id',
+            'business_id' => 'required|exists:businesses,business_id',
+            'commission_month' => 'required|date_format:Y-m',
+            'amount' => 'required|numeric',
+            'note' => 'required|string|max:1000',
+        ]);
+
+        $periodStart = Carbon::createFromFormat('Y-m', $validated['commission_month'])->startOfMonth();
+        $periodEnd = $periodStart->copy()->endOfMonth();
+        $campaign = CommissionCampaign::findOrFail($validated['commission_campaign_id']);
+
+        EmployeeCommission::create([
+            'employee_id' => $validated['employee_id'],
+            'business_id' => $validated['business_id'],
+            'commission_campaign_id' => $campaign->id,
+            'is_manual' => true,
+            'source_type' => $campaign->campaign_type,
+            'amount' => $validated['amount'],
+            'base_amount' => $validated['amount'],
+            'commission_date' => $periodEnd,
+            'calculation_period_start' => $periodStart,
+            'calculation_period_end' => $periodEnd,
+            'status' => 'calculated',
+            'note' => $validated['note'],
+        ]);
+
+        return redirect()->route('commissions.calculations', [
+            'start_date' => $periodStart->format('Y-m-d'),
+            'end_date' => $periodEnd->format('Y-m-d'),
+            'business_id' => $validated['business_id'],
+        ])->with('success', 'A kézi jutalékkorrekció hozzáadva.');
+    }
+
     public function pay(Request $request)
     {
         $request->validate([
-            'employee_id' => 'required|exists:employees,id',
-            'business_id' => 'required|exists:businesses,id',
+            'employee_id' => 'required|exists:employees,employee_id',
+            'business_id' => 'required|exists:businesses,business_id',
             'month' => 'required|date_format:Y-m',
             'payment_method' => 'required|in:cash,bank_transfer'
         ]);
 
-        $totalPaid = $this->calculator->payCommissions(
+        $result = $this->calculator->payCommissions(
             $request->employee_id,
             $request->business_id,
             $request->month,
             $request->payment_method
         );
 
-        return redirect()->back()
-            ->with('success', "Jutalékok sikeresen kifizetve! Összeg: {$totalPaid} Ft");
+        if (!$result['success']) {
+            return redirect()->back()->withErrors(['payout' => $result['message']]);
+        }
+
+        return redirect()->back()->with('success', sprintf(
+            'Jutalékok sikeresen kifizetve! Összeg: %s Ft',
+            number_format($result['amount'], 0, ',', ' ')
+        ));
     }
     public function report(Request $request)
     {
@@ -221,6 +354,6 @@ class CommissionController extends Controller
 
         $commission->delete();
 
-        return redirect()->route('commissions.index')->withStatus('A kampány sikeresen törölve.');
+        return redirect()->route('commissions.index')->withStatus('A jutalék sikeresen törölve.');
     }
 }

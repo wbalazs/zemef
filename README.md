@@ -30,6 +30,12 @@ Also, you will need to install Composer: https://getcomposer.org/doc/00-intro.md
 
 ## Usage
 
+### Ügyfélkártya-kedvezmények
+
+A kártya szerkesztőoldalán több kedvezményidőszak rögzíthető. A kártyának és a kiválasztott időszaknak is érvényesnek kell lennie; a dátumhatárok befoglalók. Átfedéskor a legkésőbbi kezdőnapú, azonos kezdőnapnál a később létrehozott bejegyzés érvényes. Lefedetlen napon nincs kedvezmény. A pontok és vásárlási küszöbök továbbra is kártyaszintűek.
+
+A `2026_11_07_120000_create_customer_card_discount_periods` migráció a meglévő kedvezményeket a kártya érvényességi dátumaival első időszakként átveszi. Telepítéskor futtassa a migrációkat az alkalmazás adatbázisán.
+
 To start testing the Pro theme, register as a user or log in using one of the default users: 
 
 - admin type - **admin@lightbp.com** with the password **secret**

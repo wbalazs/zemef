@@ -2,8 +2,8 @@
 @extends('layouts.app', [
     'activePage' => 'commissions',
     'activeButton' => 'laravel',
-    'title' => 'Új jutalék kampány',
-    'navName' => 'Új kampány'
+    'title' => 'Új jutalék',
+    'navName' => 'Új jutalék'
 ])
 
 @section('content')
@@ -15,9 +15,9 @@
                 <nav aria-label="breadcrumb">
                     <ol class="breadcrumb">
                         <li class="breadcrumb-item">
-                            <a href="{{ route('commissions.index') }}">Jutalék kampányok</a>
+                            <a href="{{ route('commissions.index') }}">Jutalékok</a>
                         </li>
-                        <li class="breadcrumb-item active">Új kampány</li>
+                        <li class="breadcrumb-item active">Új jutalék</li>
                     </ol>
                 </nav>
             </div>
@@ -27,8 +27,8 @@
             <div class="col-md-12">
                 <div class="card">
                     <div class="card-header">
-                        <h4 class="card-title">Új jutalék kampány létrehozása</h4>
-                        <p class="card-category">Add meg a kampány adatait és jutalékszabályait</p>
+                        <h4 class="card-title">Új jutalék létrehozása</h4>
+                        <p class="card-category">Add meg a jutalék adatait és számítási szabályait</p>
                     </div>
                     
                     <form method="POST" action="{{ route('commissions.store') }}" id="campaignForm">
@@ -46,7 +46,7 @@
                             <div class="row">
                                 <div class="col-md-8">
                                     <div class="form-group">
-                                        <label>Kampány neve <span class="text-danger">*</span></label>
+                                        <label>Jutalék neve <span class="text-danger">*</span></label>
                                         <input type="text" class="form-control @error('name') is-invalid @enderror" 
                                                name="name" value="{{ old('name') }}" required>
                                         @error('name')
@@ -57,7 +57,7 @@
                                 
                                 <div class="col-md-4">
                                     <div class="form-group">
-                                        <label>Kampány típusa <span class="text-danger">*</span></label>
+                                        <label>Jutalék típusa <span class="text-danger">*</span></label>
                                         <select class="form-control select2 @error('campaign_type') is-invalid @enderror" 
                                                 name="campaign_type" id="campaign_type" required>
                                             <option value="">Válassz típust</option>
@@ -85,9 +85,19 @@
                             </div>
                             
                             <div class="row">
+                                <div class="col-md-4">
+                                    <div class="form-group">
+                                        <label>Időtartam <span class="text-danger">*</span></label>
+                                        <select class="form-control" name="duration_type" id="duration_type" required>
+                                            <option value="periodic" {{ old('duration_type', 'periodic') == 'periodic' ? 'selected' : '' }}>Időszakos</option>
+                                            <option value="permanent" {{ old('duration_type') == 'permanent' ? 'selected' : '' }}>Állandó</option>
+                                        </select>
+                                    </div>
+                                </div>
+
                                 <div class="col-md-6">
                                     <div class="form-group">
-                                        <label>Kezdő dátum <span class="text-danger">*</span></label>
+                                        <label>Érvényesség kezdete <span class="text-danger">*</span></label>
                                         <input type="text" class="form-control datepicker @error('start_date') is-invalid @enderror" 
                                                name="start_date" value="{{ old('start_date') }}" required>
                                         @error('start_date')
@@ -97,8 +107,8 @@
                                 </div>
                                 
                                 <div class="col-md-6">
-                                    <div class="form-group">
-                                        <label>Vég dátum <span class="text-danger">*</span></label>
+                                    <div class="form-group" id="end-date-group">
+                                        <label>Érvényesség vége <span class="text-danger end-date-required">*</span></label>
                                         <input type="text" class="form-control datepicker @error('end_date') is-invalid @enderror" 
                                                name="end_date" value="{{ old('end_date') }}" required>
                                         @error('end_date')
@@ -111,18 +121,30 @@
                             <div class="row">
                                 <div class="col-md-12">
                                     <div class="form-group">
-                                        <label>Érintett boltok <span class="text-danger">*</span></label>
-                                        <select class="form-control select2 @error('businesses') is-invalid @enderror" 
-                                                name="businesses[]" multiple required>
+                                        <label>Érintett boltok</label>
+                                        <div class="dropdown w-100">
+                                            <button class="btn btn-outline-secondary dropdown-toggle w-100 text-left"
+                                                    type="button" data-toggle="dropdown" aria-expanded="false">
+                                                <span id="business-selection-summary">Minden bolt</span>
+                                            </button>
+                                            <div class="dropdown-menu p-3 w-100" style="max-height: 320px; overflow-y: auto;">
+                                                <label class="d-flex align-items-center mb-2 border-bottom pb-2" for="select-all-businesses">
+                                                    <input type="checkbox" id="select-all-businesses" class="mr-2">
+                                                    Összes bolt kijelölése
+                                                </label>
                                             @foreach($businesses as $business)
-                                                <option value="{{ $business->business_id }}" 
-                                                    {{ in_array($business->business_id, old('businesses', [])) ? 'selected' : '' }}>
+                                                <label class="d-flex align-items-center mb-1" for="business-{{ $business->business_id }}">
+                                                    <input class="business-checkbox mr-2" type="checkbox"
+                                                           name="businesses[]" value="{{ $business->business_id }}"
+                                                           id="business-{{ $business->business_id }}"
+                                                           {{ in_array($business->business_id, old('businesses', [])) ? 'checked' : '' }}>
                                                     {{ $business->name }}
-                                                </option>
+                                                </label>
                                             @endforeach
-                                        </select>
+                                            </div>
+                                        </div>
                                         <small class="form-text text-muted">
-                                            Több bolt is kiválasztható
+                                            Ha nincs kiválasztva bolt, a jutalék minden boltra érvényes.
                                         </small>
                                         @error('businesses')
                                             <span class="invalid-feedback">{{ $message }}</span>
@@ -158,7 +180,7 @@
                                 Mégse
                             </button>
                             <button type="submit" class="btn btn-primary">
-                                Kampány létrehozása
+                                Jutalék létrehozása
                             </button>
                         </div>
                     </form>
@@ -197,6 +219,19 @@
             width: '100%',
             placeholder: 'Válassz...'
         });
+
+        $('#duration_type').on('change', toggleEndDate);
+        toggleEndDate();
+
+        $('.business-checkbox').on('change', updateBusinessSelection);
+        $('.dropdown-menu').on('click', function(event) {
+            event.stopPropagation();
+        });
+        $('#select-all-businesses').on('change', function() {
+            $('.business-checkbox').prop('checked', $(this).is(':checked'));
+            updateBusinessSelection();
+        });
+        updateBusinessSelection();
         
         // Első szabály hozzáadása
         addRule();
@@ -217,7 +252,7 @@
                     </div>
                     
                     <div class="row">
-                        <div class="col-md-4">
+                        <div class="col-md-3">
                             <div class="form-group">
                                 <label>Szabály típusa</label>
                                 <select class="form-control" name="rules[${ruleCount}][rule_type]" onchange="handleRuleTypeChange(${ruleCount})">
@@ -227,7 +262,7 @@
                             </div>
                         </div>
                         
-                        <div class="col-md-4">
+                        <div class="col-md-3">
                             <div class="form-group">
                                 <label>Jutalék típusa</label>
                                 <select class="form-control" name="rules[${ruleCount}][commission_type]">
@@ -239,11 +274,23 @@
                             </div>
                         </div>
                         
-                        <div class="col-md-4">
+                        <div class="col-md-3">
                             <div class="form-group">
                                 <label>Jutalék értéke</label>
                                 <input type="number" step="0.01" class="form-control" 
                                        name="rules[${ruleCount}][commission_value]" required>
+                            </div>
+                        </div>
+                        <div class="col-md-3 category-group" id="category-${ruleCount}">
+                            <div class="form-group">
+                                <label>Kategória</label>
+                                <select class="form-control" name="rules[${ruleCount}][category_id]">
+                                    <option value="">Összes kategória</option>
+                                    @foreach($categories as $category)
+                                        <option value="{{ $category->id }}">{{ $category->name }}</option>
+                                    @endforeach
+                                </select>
+                                <small class="form-text text-muted">Cél jutaléknál nem szükséges.</small>
                             </div>
                         </div>
                     </div>
@@ -294,6 +341,7 @@
         `;
         
         $('#rules-container').append(template);
+        handleRuleTypeChange(ruleCount);
         
         // Period type change handler
         $(`select[name="rules[${ruleCount}][period_type]"]`).on('change', function() {
@@ -312,9 +360,29 @@
         
         if (type === 'target') {
             $(`#threshold-${index}`).show();
+            $(`#category-${index}`).hide();
+            $(`#category-${index} select`).val('');
         } else {
             $(`#threshold-${index}`).hide();
+            $(`#category-${index}`).show();
         }
+    }
+
+    function toggleEndDate() {
+        const periodic = $('#duration_type').val() === 'periodic';
+        $('input[name="end_date"]').prop('required', periodic);
+        $('.end-date-required').toggle(periodic);
+        $('#end-date-group').toggle(periodic);
+        if (!periodic) {
+            $('input[name="end_date"]').val('');
+        }
+    }
+
+    function updateBusinessSelection() {
+        const checked = $('.business-checkbox:checked').length;
+        const total = $('.business-checkbox').length;
+        $('#select-all-businesses').prop('checked', checked > 0 && checked === total);
+        $('#business-selection-summary').text(checked === 0 ? 'Minden bolt' : `${checked} bolt kiválasztva`);
     }
     
     function removeRule(index) {

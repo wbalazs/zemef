@@ -103,10 +103,20 @@
                                         <div class="col-lg-4">
                                             <fieldset>
                                                 <div class="form-group">
-                                                    <label class="form-control-label{{ $errors->has('card_number') ? ' has-danger' : '' }}">
+                                                    <label class="form-control-label{{ $errors->has('loyalty_card_number') ? ' has-danger' : '' }}">
                                                         Kártyaszám</label>
-                                                    <input type="text" class="form-control{{ $errors->has('card_number') ? ' is-invalid' : '' }}" name="card_number" maxlength="100" value="{{ old('card_number') }}" placeholder="">
-                                                    @include('alerts.feedback', ['field' => 'card_number'])
+                                                    <input type="text" class="form-control{{ $errors->has('loyalty_card_number') ? ' is-invalid' : '' }}" name="loyalty_card_number" maxlength="13" value="{{ old('loyalty_card_number') }}" placeholder="Üresen hagyva automatikusan generálódik">
+                                                    @include('alerts.feedback', ['field' => 'loyalty_card_number'])
+                                                </div>
+                                            </fieldset>
+                                        </div>
+                                        <div class="col-lg-4">
+                                            <fieldset>
+                                                <div class="form-group">
+                                                    <label class="form-control-label{{ $errors->has('card_password') ? ' has-danger' : '' }}">
+                                                        Ügyfélkártya jelszó</label>
+                                                    <input type="password" class="form-control{{ $errors->has('card_password') ? ' is-invalid' : '' }}" name="card_password" minlength="4" maxlength="50" autocomplete="new-password" placeholder="Alapértelmezett: a kártyaszám">
+                                                    @include('alerts.feedback', ['field' => 'card_password'])
                                                 </div>
                                             </fieldset>
                                         </div>

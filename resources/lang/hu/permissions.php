@@ -83,6 +83,7 @@ return [
         'index'            => 'Menü megtekintése',
         'create'           => 'Létrehozás',
         'edit'             => 'Szerkesztés',
+        'edit_card_history' => 'Kártyatörténet szerkesztése',
         'update'           => 'Módosítás',
         'delete'           => 'Törlés',
         'restore'          => 'Visszaállítás',

@@ -29,8 +29,17 @@
                 <strong class="product-discount">Termékkedvezmény</strong>
             @endif
         </div>
-        <div class="card-bottom"><span>{{ $customer->name }}</span><span class="card-status"><i class="fas {{ $active ? 'fa-check-circle' : 'fa-clock' }}" aria-hidden="true"></i> {{ $statusLabel }}</span></div>
+        <div class="card-bottom"><span>{{ $customer->name }} ({{ $customer->loyalty_card_number }})</span><span class="card-status"><i class="fas {{ $active ? 'fa-check-circle' : 'fa-clock' }}" aria-hidden="true"></i> {{ $statusLabel }}</span></div>
     </article>
+    <section class="detail-section points-summary">
+        <h2>Pont-egyenleg</h2>
+        <p><strong>{{ number_format($pointsBalance, 0, ',', ' ') }} pont</strong></p>
+        @if($nextTier)
+            <p>A következő szint ({{ $nextTier->name }}) eléréséhez még <strong>{{ number_format($pointsToNextTier, 0, ',', ' ') }} pont</strong> szükséges.</p>
+        @else
+            <p>Jelenleg nincs beállított következő pontszint.</p>
+        @endif
+    </section>
     <section class="validity-band {{ !$active && !$upcoming ? 'expired' : '' }}">
         <i class="far fa-calendar-alt" aria-hidden="true"></i>
         <div><span>Érvényesség</span><strong>{{ $card->start_date?->format('Y. m. d.') ?? 'Nincs megadva' }} - {{ $card->end_date?->format('Y. m. d.') ?? 'Nincs megadva' }}</strong></div>

@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Tag;
 use App\Models\Customer;
+use App\Models\CustomerCard\CustomerCard;
+use App\Models\CustomerCard\CustomerCardPointTransaction;
 use App\Models\CustomerType;
 use App\Models\CustomerAddress;
 use App\Models\CustomerContact;
@@ -67,7 +69,15 @@ class CustomerController extends Controller
 
         $customer = Customer::create(['name' => '--empty_row--']);
         $customer->name = '';
-        $customer->load(['customer_markings.productStatus.vatType']);
+        $customer->load([
+            'customer_markings.productStatus.vatType',
+            'customerCards.pointTransactions' => fn ($query) => $query->where('type', 'earned')
+                ->whereNotNull('expires_at')->whereDate('expires_at', '>=', today())->with('usages'),
+        ]);
+        $customer->customerCards->each(function ($card) use ($customer) {
+            $card->points_balance = app(\App\Services\CustomerCardPointLedger::class)
+                ->customerBalance($customer->customer_id);
+        });
 
         return view('customers.edit', [
             'customer' => $customer,
@@ -91,6 +101,11 @@ class CustomerController extends Controller
             array_merge($request->all(), ['status' => $request->status, 'terms_accept' => $request->terms_accept, 'marketing_accept' => $request->marketing_accept])
         );
 
+        if ($request->filled('card_password')) {
+            $customer->setCardPassword($request->input('card_password'));
+            $customer->save();
+        }
+
         $customer->customer_types()->sync($request->customer_type_ids);
 
         // Fizetési módok szinkronizálása, üres értékek kiszűrése
@@ -100,6 +115,17 @@ class CustomerController extends Controller
         }
 
         return redirect()->route('customer.index')->withStatus('Az ügyfél sikeresen létrehozva.');
+    }
+
+    public function gdprDocument(Request $request, Customer $customer)
+    {
+        $businessId = (int) ($request->input('business_id') ?: auth()->user()->employee?->active_business_id ?? 0);
+        $businessName = $businessId ? (string) \App\Models\Business::where('business_id', $businessId)->value('name') : '';
+
+        return \Barryvdh\DomPDF\Facade\Pdf::loadView('pdf.customer-gdpr', [
+            'customer' => $customer,
+            'businessName' => $businessName,
+        ])->setPaper('a4')->stream('ugyfelkartya-nyilatkozat-' . $customer->customer_id . '.pdf');
     }
 
     public function storeFromModal(Request $request)
@@ -118,6 +144,8 @@ class CustomerController extends Controller
             'birth_date' => 'required_if:is_company,0|nullable|date',
             'tax_identity' => ['required_if:is_company,0', 'nullable', 'regex:/^\d{10}$/'],
             'tax_number' => ['required_if:is_company,1', 'nullable', 'regex:/^\d{7}-\d-\d{2}$/'],
+            'customer_card_id' => 'nullable|integer|exists:customer_cards,id',
+            'loyalty_card_number' => ['nullable', 'string', 'regex:/^\d{1,13}$/', 'unique:customers,loyalty_card_number'],
         ]);
 
         DB::beginTransaction();
@@ -134,9 +162,14 @@ class CustomerController extends Controller
                 'birth_date' => $isCompany ? null : ($validated['birth_date'] ?? null),
                 'tax_identity' => $isCompany ? null : ($validated['tax_identity'] ?? null),
                 'tax_number' => $isCompany ? ($validated['tax_number'] ?? null) : null,
+                'loyalty_card_number' => $validated['loyalty_card_number'] ?? null,
                 'json' => $isCompany ? null : ['birth_name' => $validated['birth_name'] ?? null],
                 'status' => 1
             ]);
+
+            if (!empty($validated['customer_card_id'])) {
+                $customer->customerCards()->sync([$validated['customer_card_id']]);
+            }
 
             // Ha van cím adat, akkor hozzuk létre a címet
             if (!empty($validated['zip']) && !empty($validated['city']) && !empty($validated['address'])) {
@@ -206,6 +239,11 @@ class CustomerController extends Controller
 
         // Az ügyfél vásárlásainak egyesítése
         $sales = $this->customer_sales($customer->customer_id);
+        $availableCustomerCards = CustomerCard::orderBy('name')->get();
+        $pointTransactions = CustomerCardPointTransaction::with('customerCard')
+            ->where('customer_id', $customer->customer_id)
+            ->latest()
+            ->paginate(25, ['*'], 'point_page');
 
         return view('customers.edit', [
             'customer' => $customer,
@@ -213,7 +251,9 @@ class CustomerController extends Controller
             'payments' => $payments,
             'active_product_statuses' => $active_product_statuses,
             'selected_payment_method_ids' => $selected_payment_method_ids,
-            'sales' => $sales
+            'sales' => $sales,
+            'availableCustomerCards' => $availableCustomerCards,
+            'pointTransactions' => $pointTransactions,
         ]);
     }
 
@@ -227,9 +267,19 @@ class CustomerController extends Controller
      */
     public function update(CustomerRequest $request, Customer $customer)
     {
-        $customer->update(
-            array_merge($request->all(), ['status' => $request->status, 'terms_accept' => $request->terms_accept, 'marketing_accept' => $request->marketing_accept])
-        );
+        $canEditCardHistory = $request->user()->can('editCardHistory', $customer);
+        $data = array_merge($request->all(), ['status' => $request->status, 'terms_accept' => $request->terms_accept, 'marketing_accept' => $request->marketing_accept]);
+        if (!$canEditCardHistory) {
+            unset($data['loyalty_card_number'], $data['card_password']);
+        }
+        if (blank($data['loyalty_card_number'] ?? null)) {
+            unset($data['loyalty_card_number']);
+        }
+        $customer->update($data);
+        if ($canEditCardHistory && $request->filled('card_password')) {
+            $customer->setCardPassword($request->input('card_password'));
+            $customer->save();
+        }
 
         $customer->customer_types()->sync($request->customer_type_ids);
 

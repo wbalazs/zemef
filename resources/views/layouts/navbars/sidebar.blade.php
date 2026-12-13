@@ -397,17 +397,31 @@
             {{-- Jutalékok (CommissionCampaign) --}}
             @if(Auth::user()->hasPermission('index', App\Models\CommissionCampaign::class))
                 <li class="nav-item">
-                    <a class="nav-link" data-toggle="collapse" href="#cash-registers" @if($activeButton =='cash-registers' || $activeButton =='commissions' || $activeButton =='denominations') aria-expanded="true" @endif>
+                    <a class="nav-link" data-toggle="collapse" href="#commission-management" @if($activeButton == 'commissions') aria-expanded="true" @endif>
                         <i class="fal fa-user-clock"></i>
-                        <p>Jutalékok <b class="caret"></b></p>
+                        <p>Jutalék kezelés <b class="caret"></b></p>
                     </a>
-                    <div class="collapse @if($activeButton =='commissions*') show @endif" id="cash-registers">
+                    <div class="collapse @if($activeButton == 'commissions') show @endif" id="commission-management">
                         <ul class="nav">
                             @if(Auth::user()->hasPermission('index', App\Models\CommissionCampaign::class))
                                 <li class="nav-item @if($activePage == 'commissions') active @endif">
                                     <a class="nav-link" href="{{ route('commissions.index') }}">
                                         <span class="sidebar-mini">J</span>
                                         <span class="sidebar-normal">Jutalékok</span>
+                                    </a>
+                                </li>
+                            @endif
+                            @if(Auth::user()->hasPermission('index', App\Models\CommissionCampaign::class))
+                                <li class="nav-item @if($activePage == 'commission-calculations') active @endif">
+                                    <a class="nav-link" href="{{ route('commissions.calculations') }}">
+                                        <span class="sidebar-mini">S</span>
+                                        <span class="sidebar-normal">Számolás</span>
+                                    </a>
+                                </li>
+                                <li class="nav-item @if($activePage == 'payouts') active @endif">
+                                    <a class="nav-link" href="{{ route('commissions.payouts') }}">
+                                        <span class="sidebar-mini">K</span>
+                                        <span class="sidebar-normal">Kifizetések</span>
                                     </a>
                                 </li>
                             @endif
@@ -491,13 +505,27 @@
                 </li>
             @endif
 
+            @if(App\Models\CustomerCard\CustomerCard::allows(Auth::user(), 'index'))
+                <li class="nav-item">
+                    <a class="nav-link" data-toggle="collapse" href="#customer-cards-menu" aria-expanded="{{ in_array($activeButton, ['customercard', 'card-assignments', 'card-services']) ? 'true' : 'false' }}">
+                        <i class="fal fa-id-card"></i>
+                        <p>Ügyfélkártya <b class="caret"></b></p>
+                    </a>
+                    <div class="collapse {{ in_array($activeButton, ['customercard', 'card-assignments', 'card-services']) ? 'show' : '' }}" id="customer-cards-menu">
+                        <ul class="nav">
+                            <li class="nav-item {{ $activePage === 'customercard' ? 'active' : '' }}"><a class="nav-link" href="{{ route('customercard.index') }}"><span class="sidebar-mini">ÜK</span><span class="sidebar-normal">Ügyfélkártyák</span></a></li>
+                            <li class="nav-item {{ $activePage === 'card-assignments' ? 'active' : '' }}"><a class="nav-link" href="{{ route('customercard.assignments') }}"><span class="sidebar-mini">HK</span><span class="sidebar-normal">Ügyfelekhez rendelt kártyák</span></a></li>
+                        </ul>
+                    </div>
+                </li>
+            @endif
             {{-- Törzsadatok – each master item individually checked; @can('manage-masters') remains for some --}}
             <li class="nav-item">
                 <a class="nav-link" data-toggle="collapse" href="#masters" @if($activeButton =='masters') aria-expanded="true" @endif>
                     <i class="fal fa-database"></i>
                     <p>Törzsadatok <b class="caret"></b></p>
                 </a>
-                <div class="collapse @if($activeButton =='bank' || $activeButton =='tool_type' || $activeButton =='currency' || $activeButton =='payment' || $activeButton =='product_status' || $activeButton =='product_sign' || $activeButton =='activity' || $activeButton =='category' || $activeButton =='category2' || $activeButton =='calendar' || $activeButton =='bank_account' || $activeButton =='karat' || $activeButton =='warehouse' || $activeButton =='settlements' || $activeButton =='vehicle' || $activeButton =='unit_price_type' || $activeButton =='vat_type' || $activeButton =='hallmark' || $activeButton =='booking' || $activeButton =='package-size' || $activeButton =='doc_type') show @endif" id="masters">
+                <div class="collapse @if($activeButton =='masters' || $activeButton =='bank' || $activeButton =='tool_type' || $activeButton =='currency' || $activeButton =='payment' || $activeButton =='product_status' || $activeButton =='product_sign' || $activeButton =='activity' || $activeButton =='category' || $activeButton =='category2' || $activeButton =='calendar' || $activeButton =='bank_account' || $activeButton =='karat' || $activeButton =='warehouse' || $activeButton =='settlements' || $activeButton =='vehicle' || $activeButton =='unit_price_type' || $activeButton =='vat_type' || $activeButton =='hallmark' || $activeButton =='booking' || $activeButton =='package-size' || $activeButton =='doc_type') show @endif" id="masters">
                     <ul class="nav">
                         {{-- All items under @can('manage-masters') – you can replace @can with hasPermission if desired, but keep as is for now --}}
                         
@@ -711,12 +739,9 @@
                                     </a>
                                 </li>
                             @endif
-                            @if(Auth::user()->hasPermission('index', App\Models\CustomerCard::class))
-                                <li class="nav-item @if($activePage == 'customercard') active @endif">
-                                    <a class="nav-link" href="{{ route('customercard.index') }}">
-                                        <span class="sidebar-mini">ÜK</span>
-                                        <span class="sidebar-normal">Ügyfél kártya</span>
-                                    </a>
+                            @if(App\Models\CustomerCard\CustomerCard::allows(Auth::user(), 'index'))
+                                <li class="nav-item {{ $activePage === 'card-services' ? 'active' : '' }}">
+                                    <a class="nav-link" href="{{ route('customercard.services') }}"><span class="sidebar-mini">SZ</span><span class="sidebar-normal">Kártyás szolgáltatások</span></a>
                                 </li>
                             @endif
                             @if(Auth::user()->hasPermission('index', App\Models\CustomerType::class))

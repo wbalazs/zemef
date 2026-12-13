@@ -31,7 +31,7 @@
                             <div class="row">
                                 <div class="col-lg-12">
                                     <div class="form-group">
-                                        <label class="form-control-label">Név</label>
+                                        <label class="form-control-label">Ügyfélkártya megnevezése</label>
                                         <p class="form-control-static">{{ $customercard->name }}</p>
                                     </div>
                                 </div>
@@ -42,43 +42,6 @@
                                     <div class="form-group">
                                         <label class="form-control-label">Kód</label>
                                         <p class="form-control-static">{{ $customercard->code }}</p>
-                                    </div>
-                                </div>
-                                <div class="col-lg-6">
-                                    <div class="form-group">
-                                        <label class="form-control-label">Típus</label>
-                                        <p class="form-control-static">
-                                            @switch($customercard->type)
-                                                @case('percent')
-                                                    Százalékos
-                                                    @break
-                                                @case('price')
-                                                    Fix összeg
-                                                    @break
-                                                @case('product_item')
-                                                    Termék alapú
-                                                    @break
-                                                @default
-                                                    {{ $customercard->type }}
-                                            @endswitch
-                                        </p>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="row">
-                                <div class="col-lg-12">
-                                    <div class="form-group">
-                                        <label class="form-control-label">Érték</label>
-                                        <p class="form-control-static">
-                                            @if($customercard->type == 'percent')
-                                                {{ number_format($customercard->value, 2) }} %
-                                            @elseif($customercard->type == 'price')
-                                                {{ number_format($customercard->value, 0, ',', ' ') }} Ft
-                                            @else
-                                                –
-                                            @endif
-                                        </p>
                                     </div>
                                 </div>
                             </div>
@@ -93,7 +56,7 @@
                                 <div class="col-lg-6">
                                     <div class="form-group">
                                         <label class="form-control-label">Vég dátum</label>
-                                        <p class="form-control-static">{{ $customercard->end_date?->format('Y-m-d') }}</p>
+                                        <p class="form-control-static">{{ $customercard->end_date?->format('Y-m-d') ?? 'Korlátlan' }}</p>
                                     </div>
                                 </div>
                             </div>
@@ -145,55 +108,34 @@
                                 </div>
                             </div>
 
-                            @if($customercard->type == 'product_item')
-                                <div class="row">
-                                    <div class="col-lg-12">
-                                        <div class="form-group">
-                                            <label class="form-control-label">Termékek</label>
-                                            <p class="form-control-static">
-                                                @if($customercard->products->count())
-                                                    {{ $customercard->products->pluck('name')->implode(', ') }}
-                                                @else
-                                                    <span class="text-muted">Nincs korlátozás</span>
-                                                @endif
-                                            </p>
-                                        </div>
-                                    </div>
-                                </div>
-                            @endif
-
-                            <h6 class="heading-small text-muted mb-4 mt-4">Termék szabályok</h6>
-
-                            @if($customercard->productTypeRules->count())
-                                <div class="form-group">
-                                    <label class="form-control-label">Termék típusok</label>
-                                    @foreach($customercard->productTypeRules as $rule)
-                                        <div class="row mb-2">
-                                            <div class="col-8">{{ $rule->productType->name ?? '–' }}</div>
-                                            <div class="col-4">{{ number_format($rule->percent, 2) }} %</div>
-                                        </div>
-                                    @endforeach
-                                </div>
-                            @else
-                                <p class="text-muted">Nincsenek termék típus szabályok</p>
-                            @endif
-
-                            @if($customercard->productGroupRules->count())
-                                <div class="form-group">
-                                    <label class="form-control-label">Termék csoportok</label>
-                                    @foreach($customercard->productGroupRules as $rule)
-                                        <div class="row mb-2">
-                                            <div class="col-8">{{ $rule->productGroup->name ?? '–' }}</div>
-                                            <div class="col-4">{{ number_format($rule->percent, 2) }} %</div>
-                                        </div>
-                                    @endforeach
-                                </div>
-                            @else
-                                <p class="text-muted">Nincsenek termék csoport szabályok</p>
-                            @endif
                         </div>
                     </div>
 
+                    @include('customercard.periods-table', ['readonly' => true])
+                    @include('customercard.settings', ['readonly' => true, 'cardOnly' => true])
+                    <section class="mt-4">
+                        <h5>Pontnapló</h5>
+                        <div class="table-responsive">
+                            <table class="table table-striped table-bordered">
+                                <thead><tr><th>Dátum</th><th>Ügyfél</th><th>Típus</th><th>Pont</th><th>Lejárat</th><th>Vásárlás</th></tr></thead>
+                                <tbody>
+                                @forelse($pointTransactions as $transaction)
+                                    <tr>
+                                        <td>{{ $transaction->created_at?->format('Y.m.d H:i') }}</td>
+                                        <td>{{ $transaction->customer?->name ?? 'Törölt ügyfél' }}</td>
+                                        <td>{{ ['earned' => 'Jóváírás', 'redeemed' => 'Beváltás', 'expired' => 'Lejárat'][$transaction->type] ?? $transaction->type }}</td>
+                                        <td>{{ number_format($transaction->points, 2, ',', ' ') }}</td>
+                                        <td>{{ $transaction->expires_at?->format('Y.m.d') ?? '-' }}</td>
+                                        <td>{{ $transaction->temp_sale_id ?? '-' }}</td>
+                                    </tr>
+                                @empty
+                                    <tr><td colspan="6">Még nincs pontmozgás.</td></tr>
+                                @endforelse
+                                </tbody>
+                            </table>
+                        </div>
+                        {{ $pointTransactions->links() }}
+                    </section>
                     <div class="row mt-4">
                         <div class="col-lg-12 text-center">
                             <a href="{{ route('customercard.index') }}" class="btn btn-warning">

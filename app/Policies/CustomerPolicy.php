@@ -4,6 +4,7 @@ namespace App\Policies;
 
 use App\User;
 use App\Models\Customer;
+use App\Models\CustomerCard\CustomerCard;
 use Illuminate\Auth\Access\HandlesAuthorization;
 
 class CustomerPolicy
@@ -41,7 +42,16 @@ class CustomerPolicy
      */
     public function update(User $user, Customer $customer)
     {
-         return $user->hasPermission('edit', Customer::class);
+        return $user->hasPermission('edit', Customer::class);
+    }
+
+    /**
+     * Determine whether the user can edit the customer's card history.
+     */
+    public function editCardHistory(User $user, Customer $customer)
+    {
+        return $user->hasPermission('editCardHistory', Customer::class)
+            || CustomerCard::allows($user, 'edit');
     }
 
     /**

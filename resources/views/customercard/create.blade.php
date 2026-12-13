@@ -30,6 +30,7 @@
                     @csrf
 
                     <div class="card-body">
+                        @include('alerts.errors')
                         <div class="row">
                             <div class="col-lg-6">
                                 <h6 class="heading-small text-muted mb-4">Kártya alap adatai</h6>
@@ -38,7 +39,7 @@
                                     <div class="col-lg-12">
                                         <div class="form-group">
                                             <label class="form-control-label{{ $errors->has('name') ? ' has-danger' : '' }}">
-                                                Név *
+                                                Ügyfélkártya megnevezése *
                                             </label>
                                             <input type="text" class="form-control{{ $errors->has('name') ? ' is-invalid' : '' }}" 
                                                    name="name" maxlength="255" value="{{ old('name') }}" 
@@ -48,48 +49,8 @@
                                     </div>
                                 </div>
 
-                                <div class="row">
-                                    <div class="col-lg-6">
-                                        <div class="form-group">
-                                            <label class="form-control-label{{ $errors->has('code') ? ' has-danger' : '' }}">
-                                                Kód *
-                                            </label>
-                                            <input type="text" class="form-control{{ $errors->has('code') ? ' is-invalid' : '' }}" 
-                                                   name="code" maxlength="50" value="{{ old('code') }}" 
-                                                   placeholder="Egyedi kód" required>
-                                            @include('alerts.feedback', ['field' => 'code'])
-                                        </div>
-                                    </div>
-                                    <div class="col-lg-6">
-                                        <div class="form-group">
-                                            <label class="form-control-label{{ $errors->has('type') ? ' has-danger' : '' }}">
-                                                Típus *
-                                            </label>
-                                            <select class="form-control{{ $errors->has('type') ? ' is-invalid' : '' }}" 
-                                                    name="type" required id="type_selector">
-                                                <option value="">- válasszon típust -</option>
-                                                <option value="percent" {{ old('type') == 'percent' ? 'selected' : '' }}>Százalékos</option>
-                                                <option value="price" {{ old('type') == 'price' ? 'selected' : '' }}>Fix összeg</option>
-                                                <option value="product_item" {{ old('type') == 'product_item' ? 'selected' : '' }}>Termék alapú</option>
-                                            </select>
-                                            @include('alerts.feedback', ['field' => 'type'])
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="row" id="value_field">
-                                    <div class="col-lg-12">
-                                        <div class="form-group">
-                                            <label class="form-control-label{{ $errors->has('value') ? ' has-danger' : '' }}">
-                                                Érték *
-                                            </label>
-                                            <input type="number" step="0.01" class="form-control{{ $errors->has('value') ? ' is-invalid' : '' }}" 
-                                                   name="value" value="{{ old('value') }}" 
-                                                   placeholder="" id="value_input">
-                                            @include('alerts.feedback', ['field' => 'value'])
-                                        </div>
-                                    </div>
-                                </div>
+                                <input type="hidden" name="type" value="percent">
+                                <input type="hidden" name="value" value="0">
 
                                 <div class="row">
                                     <div class="col-lg-6">
@@ -105,10 +66,10 @@
                                     <div class="col-lg-6">
                                         <div class="form-group">
                                             <label class="form-control-label{{ $errors->has('end_date') ? ' has-danger' : '' }}">
-                                                Vég dátum *
+                                                Vég dátum
                                             </label>
                                             <input type="date" class="form-control{{ $errors->has('end_date') ? ' is-invalid' : '' }}" 
-                                                   name="end_date" value="{{ old('end_date') }}" required>
+                                                   name="end_date" value="{{ old('end_date') }}">
                                             @include('alerts.feedback', ['field' => 'end_date'])
                                         </div>
                                     </div>
@@ -118,6 +79,7 @@
                                     <div class="col-lg-12">
                                         <div class="form-check">
                                             <label class="form-check-label">
+                                                <input type="hidden" name="is_active" value="0">
                                                 <input class="form-check-input" type="checkbox" value="1" 
                                                        name="is_active" {{ old('is_active', true) ? 'checked' : '' }}>
                                                 <span class="form-check-sign"></span>
@@ -147,85 +109,10 @@
                                         </div>
                                     </div>
                                 </div>
-
-                                <div class="row">
-                                    <div class="col-lg-12">
-                                        <div class="form-group">
-                                            <label class="form-control-label">Ügyfelek</label>
-                                            <select multiple name="customers[]" class="form-control select2" 
-                                                    data-placeholder="- válasszon ügyfeleket -">
-                                                @foreach($customers as $customer)
-                                                    <option value="{{ $customer->customer_id }}"
-                                                        {{ in_array($customer->customer_id, old('customers', [])) ? 'selected' : '' }}>
-                                                        {{ $customer->name }}
-                                                    </option>
-                                                @endforeach
-                                            </select>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="row" id="products_field" style="display: none;">
-                                    <div class="col-lg-12">
-                                        <div class="form-group">
-                                            <label class="form-control-label">Termékek</label>
-                                            <select multiple name="products[]" class="form-control select2" 
-                                                    data-placeholder="- válasszon termékeket -">
-                                                @foreach($products as $product)
-                                                    <option value="{{ $product->product_id }}"
-                                                        {{ in_array($product->product_id, old('products', [])) ? 'selected' : '' }}>
-                                                        {{ $product->name }}
-                                                    </option>
-                                                @endforeach
-                                            </select>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="row" id="product_rules_fields">
-                                    <div class="col-lg-12">
-                                        <h6 class="heading-small text-muted mb-4">Termék szabályok</h6>
-                                        
-                                        <div class="form-group">
-                                            <label class="form-control-label">Termék típusok</label>
-                                            @foreach($productTypes as $type)
-                                                <div class="row mb-2">
-                                                    <div class="col-8">
-                                                        <label class="form-control-label">{{ $type->name }}</label>
-                                                    </div>
-                                                    <div class="col-4">
-                                                        <input type="number" step="0.01" min="0" max="100" 
-                                                               class="form-control" 
-                                                               name="product_type_rules[{{ $type->product_type_id }}]" 
-                                                               value="{{ old('product_type_rules.' . $type->product_type_id) }}"
-                                                               placeholder="%">
-                                                    </div>
-                                                </div>
-                                            @endforeach
-                                        </div>
-
-                                        <div class="form-group">
-                                            <label class="form-control-label">Termék csoportok</label>
-                                            @foreach($productGroups as $group)
-                                                <div class="row mb-2">
-                                                    <div class="col-8">
-                                                        <label class="form-control-label">{{ $group->name }}</label>
-                                                    </div>
-                                                    <div class="col-4">
-                                                        <input type="number" step="0.01" min="0" max="100" 
-                                                               class="form-control" 
-                                                               name="product_group_rules[{{ $group->product_group_id }}]" 
-                                                               value="{{ old('product_group_rules.' . $group->product_group_id) }}"
-                                                               placeholder="%">
-                                                    </div>
-                                                </div>
-                                            @endforeach
-                                        </div>
-                                    </div>
-                                </div>
                             </div>
                         </div>
 
+                        @include('customercard.settings', ['cardOnly' => true])
                         <div class="row mt-4">
                             <div class="col-lg-12 text-center">
                                 <button type="button" class="btn btn-success save_customer_card">

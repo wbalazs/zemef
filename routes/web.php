@@ -102,14 +102,16 @@ Route::group(['middleware' => 'auth'], function () {
 Route::prefix('commissions')->name('commissions.')->group(function () {
     Route::get('/', [CommissionController::class, 'index'])->name('index');
     Route::get('/create', [CommissionController::class, 'create'])->name('create');
-    Route::post('/', [CommissionController::class, 'store'])->name('store');
-    Route::get('/{commission}', [CommissionController::class, 'show'])->name('show');
-    Route::post('/calculate', [CommissionController::class, 'calculate'])->name('calculate');
+    Route::get('/calculations', [CommissionController::class, 'calculations'])->name('calculations');
     Route::get('/performance', [CommissionController::class, 'performance'])->name('performance');
     Route::get('/payouts', [CommissionController::class, 'payouts'])->name('payouts');
-    Route::post('/pay', [CommissionController::class, 'pay'])->name('pay');
-    Route::delete('/{commission}', [CommissionController::class, 'destroy'])->name('destroy');
     Route::get('/report', [CommissionController::class, 'report'])->name('report');
+    Route::post('/', [CommissionController::class, 'store'])->name('store');
+    Route::post('/calculate', [CommissionController::class, 'calculate'])->name('calculate');
+    Route::post('/manual', [CommissionController::class, 'addManualCommission'])->name('manual');
+    Route::post('/pay', [CommissionController::class, 'pay'])->name('pay');
+    Route::get('/{commission}', [CommissionController::class, 'show'])->name('show');
+    Route::delete('/{commission}', [CommissionController::class, 'destroy'])->name('destroy');
 });
 Route::post('/employee/update-business', [EmployeeController::class, 'updateBusinessId'])->name('employee.update.business');
 Route::post('/employee/update-company', [EmployeeController::class, 'updateCompanyId'])->name('employee.update.company');
@@ -146,6 +148,7 @@ Route::get('/cash-registers/{cashRegister}/print-voucher', [CashRegisterControll
 
     Route::resource('product', 'ProductController', ['except' => ['show']]);
     Route::resource('product_set', 'ProductSetController', ['except' => ['show']]);
+    Route::get('customer/{customer}/gdpr-pdf', [CustomerController::class, 'gdprDocument'])->name('customer.gdpr');
     Route::resource('customer', 'CustomerController', ['except' => ['show']]);
     Route::resource('tool', 'ToolController', ['except' => ['show']]);
     Route::resource('business', 'BusinessController', ['except' => ['show']]);
@@ -568,6 +571,7 @@ Route::middleware('auth')->prefix('ajax')->group(function () {
     //get-sale-summary
     Route::post('/get_sale_summary', [SaleController::class, 'getSaleSummary']);
     Route::post('/sale/customer-cards', [SaleController::class, 'getCustomerCards']);
+    Route::post('/sale/find-customer-by-card', [SaleController::class, 'findCustomerByCard']);
     Route::post('/sale/validate-coupon', [SaleController::class, 'validateCoupon']);
 
     //Ez ideiglenes 
@@ -698,6 +702,20 @@ Route::middleware('auth')->prefix('ajax')->group(function () {
     Route::get('/item-list/{id}/print-receipt', [ItemListController::class, 'printReceipt'])
     ->name('item-list.print-receipt');
 
+    Route::get('customercard/assignments', [CustomerCardController::class, 'assignments'])->name('customercard.assignments');
+    Route::post('customercard/assignments', [CustomerCardController::class, 'assign'])->name('customercard.assign');
+    Route::post('customercard/customers/{customer}/cards', [CustomerCardController::class, 'attachCustomerCard'])->name('customercard.customer-cards.attach');
+    Route::delete('customercard/customers/{customer}/cards/{customercard}', [CustomerCardController::class, 'detachCustomerCard'])->name('customercard.customer-cards.detach');
+    Route::post('customercard/customers/{customer}/points', [CustomerCardController::class, 'grantCustomerPoints'])->name('customercard.customer-points.store');
+    Route::get('customercard/customer-search', [CustomerCardController::class, 'customerSearch'])->name('customercard.customer-search');
+    Route::get('customercard/services', [CustomerCardController::class, 'services'])->name('customercard.services');
+    Route::post('customercard/services', [CustomerCardController::class, 'storeService'])->name('customercard.services.store');
+    Route::patch('customercard/services/{service}', [CustomerCardController::class, 'updateService'])->name('customercard.services.update');
+    Route::get('customercard/{customercard}/discounts/create', [CustomerCardController::class, 'createDiscount'])->name('customercard.discounts.create');
+    Route::post('customercard/{customercard}/discounts', [CustomerCardController::class, 'storeDiscount'])->name('customercard.discounts.store');
+    Route::get('customercard/{customercard}/discounts/{period}/edit', [CustomerCardController::class, 'editDiscount'])->name('customercard.discounts.edit');
+    Route::patch('customercard/{customercard}/discounts/{period}', [CustomerCardController::class, 'updateDiscount'])->name('customercard.discounts.update');
+    Route::delete('customercard/{customercard}/discounts/{period}', [CustomerCardController::class, 'destroyDiscount'])->name('customercard.discounts.destroy');
     Route::resource('customercard', CustomerCardController::class);
 
     // Additional routes
